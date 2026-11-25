@@ -645,25 +645,37 @@ try {
     await setByLabel('规则 ID', 'project-smoke-rule')
     await setByLabel('说明', 'E2E project-specific smoke rule; never an execution authorization.')
 
-    // Condition-builder regression: measured control widths, labelled icon
-    // buttons and a real add/remove value round-trip before server validation.
+    const entry = '.condition-grid .value-entry'
+    const chipValues = `Array.from(document.querySelectorAll('.condition-grid .value-chip input'), input => input.value)`
+    await waitFor(visible(entry))
+    assert.deepEqual(await evaluate(chipValues), ['file_read'])
+    await click('.value-chip button')
+    assert.deepEqual(await evaluate(chipValues), [])
+    await click(entry)
+    for (const value of ['file_read', 'file_stat', 'file_search', 'file_stat']) {
+      await send('Input.insertText', { text: value })
+      await key('Enter')
+    }
+    assert.deepEqual(await evaluate(chipValues), ['file_read', 'file_stat', 'file_search', 'file_stat'])
+
     const conditionBuilderGeometry = `function () {
       const section = document.querySelector('.condition-grid')?.closest('section.panel')
       const rect = (e) => { const r = e.getBoundingClientRect(); return { top: r.top, left: r.left, right: r.right, bottom: r.bottom, width: r.width, height: r.height } }
       const grid = section?.querySelector('.condition-grid') ?? null
       const selects = grid ? Array.from(grid.querySelectorAll('select')) : []
-      const input = grid?.querySelector('.value-row input') ?? null
-      const buttons = section ? Array.from(section.querySelectorAll('button')) : []
-      const addValue = buttons.find(b => b.textContent.trim().includes('添加值')) ?? null
-      const iconButtons = grid ? Array.from(grid.querySelectorAll('button[aria-label]')).map(b => ({ label: (b.getAttribute('aria-label') || '').trim(), svg: !!b.querySelector('svg'), rect: rect(b) })) : []
+      const box = grid?.querySelector('.condition-values')
+      const strip = box?.querySelector('.value-chips')
+      const entry = box?.querySelector('.value-entry')
+      const iconButtons = grid ? Array.from(grid.querySelectorAll('button[aria-label]')).map(b => ({ label: b.getAttribute('aria-label').trim(), svg: !!b.querySelector('svg') })) : []
       const main = document.querySelector('main.workspace')
       return {
         visible: !!section && section.getClientRects().length > 0,
         field: selects[0] ? rect(selects[0]) : null,
         operator: selects[1] ? rect(selects[1]) : null,
-        value: input ? rect(input) : null,
-        addValue: addValue ? rect(addValue) : null,
-        valueRows: grid ? grid.querySelectorAll('.value-row').length : 0,
+        value: box ? rect(box) : null,
+        entry: entry ? rect(entry) : null,
+        chipRows: strip ? new Set(Array.from(strip.children, chip => rect(chip).top)).size : 0,
+        scrollsInsideField: !!strip && strip.scrollWidth > strip.clientWidth,
         iconButtons,
         doc: { scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth },
         main: main ? { scroll: main.scrollWidth, client: main.clientWidth } : null,
@@ -676,9 +688,6 @@ try {
       return true
     }`
 
-    await waitForCall(`function () {
-      return document.querySelectorAll('.condition-grid .value-row input').length === 1
-    }`)
     assert.equal(await callInPage(conditionBuilderScroll), true, 'condition builder section missing')
     await sleep(150)
     const builder = await callInPage(conditionBuilderGeometry)
@@ -686,7 +695,7 @@ try {
     assert.ok(builder.field && builder.field.width >= 120 && builder.field.height >= 30, `field control is too small: ${JSON.stringify(builder.field)}`)
     assert.ok(builder.operator && builder.operator.width >= 110 && builder.operator.height >= 30, `operator control is too small: ${JSON.stringify(builder.operator)}`)
     assert.ok(builder.value && builder.value.width >= 140 && builder.value.height >= 30, `value control is too small: ${JSON.stringify(builder.value)}`)
-    assert.equal(builder.valueRows, 1, 'seeded rule did not start with exactly one value row')
+    assert.equal(builder.chipRows, 1, 'values wrap onto multiple lines')
     assert.ok(builder.iconButtons.length >= 2, 'condition builder icon buttons are missing')
     for (const button of builder.iconButtons) {
       assert.ok(button.label.length > 0, 'condition builder icon button has no aria-label')
@@ -695,24 +704,6 @@ try {
     assert.ok(builder.doc.scroll <= builder.doc.client, `rule editor overflows horizontally: ${JSON.stringify(builder.doc)}`)
     assert.ok(!builder.main || builder.main.scroll <= builder.main.client, `rule editor main area overflows: ${JSON.stringify(builder.main)}`)
     await screenshot('desktop-rule-editor-condition-builder')
-
-    await click('button', '添加值')
-    await waitForCall(`function () {
-      return document.querySelectorAll('.condition-grid .value-row').length === 2 && !!document.querySelector('.condition-grid .value-row input[aria-label="条件 1 参数 2"]')
-    }`)
-    const markedDelete = await evaluate(`(() => {
-      const input = document.querySelector('.condition-grid .value-row input[aria-label="条件 1 参数 2"]')
-      const button = input?.closest('.value-row')?.querySelector('button[aria-label]')
-      if (!button) return false
-      button.setAttribute('data-e2e-delete-value', '')
-      return true
-    })()`)
-    assert.ok(markedDelete, 'added value row has no delete control')
-    await click('button[data-e2e-delete-value]')
-    await waitForCall(`function () {
-      const inputs = Array.from(document.querySelectorAll('.condition-grid .value-row input'))
-      return inputs.length === 1 && inputs[0].value === 'file_read'
-    }`)
 
     // Mobile layout: single-column conditions with every control inside the viewport.
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
@@ -727,20 +718,25 @@ try {
       const mobileBuilder = await callInPage(conditionBuilderGeometry)
       assert.ok(mobileBuilder.doc.scroll <= mobileBuilder.doc.client, `mobile rule editor overflows horizontally: ${JSON.stringify(mobileBuilder.doc)}`)
       assert.ok(!mobileBuilder.main || mobileBuilder.main.scroll <= mobileBuilder.main.client, `mobile rule editor main area overflows: ${JSON.stringify(mobileBuilder.main)}`)
-      for (const [name, control] of Object.entries({ field: mobileBuilder.field, operator: mobileBuilder.operator, value: mobileBuilder.value, addValue: mobileBuilder.addValue })) {
+      for (const [name, control] of Object.entries({ field: mobileBuilder.field, operator: mobileBuilder.operator, value: mobileBuilder.value, entry: mobileBuilder.entry })) {
         assert.ok(control && control.width > 0 && control.left >= 0 && control.right <= mobileBuilder.doc.client + 1, `mobile ${name} control is outside the viewport: ${JSON.stringify(control)}`)
       }
-      for (const button of mobileBuilder.iconButtons) {
-        assert.ok(button.rect.left >= 0 && button.rect.right <= mobileBuilder.doc.client + 1, `mobile icon button is outside the viewport: ${JSON.stringify(button)}`)
-      }
-      assert.equal(mobileBuilder.valueRows, 1, 'mobile condition builder lost the seeded value row')
+      assert.equal(mobileBuilder.chipRows, 1, 'mobile values wrap onto multiple lines')
+      assert.equal(mobileBuilder.scrollsInsideField, true, 'long value lists must scroll inside the field')
       await screenshot('mobile-rule-editor-condition-builder')
+      await click('.value-chip:nth-child(2) button')
+      assert.deepEqual(await evaluate(chipValues), ['file_read', 'file_search', 'file_stat'], 'remove only the selected occurrence')
+      await click('.value-chip button[aria-label="移除 file_search"]')
+      assert.deepEqual(await evaluate(chipValues), ['file_read', 'file_stat'])
     } finally {
       await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
     }
 
+    await click(entry)
+    await send('Input.insertText', { text: 'file_list' })
     await click('button', '检查草稿')
     await waitFor(`document.body.innerText.includes('检查通过')`)
+    assert.deepEqual(await evaluate(chipValues), ['file_read', 'file_stat', 'file_list'], 'validation lost the last typed value')
   })
 
   await check('simulate draft before submission and assert editor has no request fields', async () => {
@@ -785,7 +781,7 @@ try {
       return !!panel && panel.textContent.includes('project-smoke-rule') && /处理结果\s*log/i.test(panel.textContent)
     }`)
 
-    await setBySelector('.condition-grid .value-row input', 'execute')
+    await setBySelector('.condition-grid .value-chip input', 'execute')
     await setByLabel('处理方式', 'deny')
 
     await setByLabel('操作', 'execute')
@@ -931,6 +927,8 @@ try {
   const policy = await evaluate(`fetch(${q(`/api/projects/${encodeURIComponent(projectId)}/policy`)}).then((response) => response.json())`)
   assert.ok(policy && Array.isArray(policy.candidate?.rules) && policy.candidate.rules.length > 0, 'published policy rules missing')
   const publishedRules = policy.candidate.rules
+  assert.deepEqual(publishedRules.find(rule => rule.id === 'project-smoke-rule')?.predicate[0].args.operations,
+    ['execute', 'file_stat', 'file_list'], 'published values differ from the edited chips')
   const groupsFor = (rules) => [
     { policyClass: 'security', ids: rules.filter((rule) => rule.policy_class === 'security').map((rule) => rule.id).sort() },
     { policyClass: 'engineering', ids: rules.filter((rule) => rule.policy_class === 'engineering').map((rule) => rule.id).sort() },
