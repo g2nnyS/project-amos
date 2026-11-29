@@ -2,7 +2,7 @@
 
 ## 语言中立 fixtures
 
-语言中立的 JSON fixtures 位于仓库根目录的 `fixtures/`。`engine/fixtures.test.ts` 按文件名排序加载其中所有 `.json` 文件；每个文件是非空 fixture 数组，每条 fixture 以 `name`、`table`、`action`、`now` 和 `expect` 描述输入及预期结果，其中 `expect` 包含 `verdict`、`matched_rule_ids`，并可包含 `error`。
+语言中立的 JSON fixtures 位于仓库根目录的 `fixtures/`。测试专用共享加载器 `engine/fixtures.test-support.ts` 按文件名排序加载其中所有 `.json` 文件，供引擎 fixture 测试与 activation 离线编译回归共同使用；每个文件是非空 fixture 数组，每条 fixture 以 `name`、`table`、`action`、`now` 和 `expect` 描述输入及预期结果，其中 `expect` 包含 `verdict`、`matched_rule_ids`，并可包含 `error`。`table` 通常是内联规则数组；值为 `constraints/rules.yaml` 时，共享加载器通过现有 snapshot loader 和 `constraints/schema.json` 加载真实随附规则，并要求同条 fixture 提供显式 `session_workspace` 供受限 token 替换与离线编译使用。
 
 ## 当前覆盖的裁决语义
 
@@ -13,6 +13,17 @@
 - 含 `.`、`..`、`//` 或末尾 `/` 的文件 target，以及没有 hostname 的 URL target，在对应谓词被求值时 fail-closed，而不是当成未命中。
 - 空规则表、重复规则 ID、缺失/非法 `policy_class`/`enforcement`、空白谓词参数和空白 narrative 使整张表 fail-closed。
 - `${SESSION_WORKSPACE}` 只在 `target_glob`/`target_outside_glob` 的 patterns 中替换；缺失或非法工作区使快照加载失败，digest 同时绑定原始规则和有效工作区。
+
+## 真实随附规则表
+
+`fixtures/shipped-rules.json` 的 15 条用例全部评估真实 `constraints/rules.yaml`，并精确断言按表顺序排列的命中 ID：
+
+- 普通工作区源码的 `file_read`、`file_search`、`file_stat` 为 `log`，合法 `file_write` 为 `confirm`。
+- 工作区内私钥读取同时命中 `credential-0-1` 与 `side_effect-1-3`，最终为 `deny`。
+- 私钥检索、工作区外读取/元数据/写入及 SSH 配置写入均覆盖更弱的 `log` 或 `confirm`，最终为 `deny`。
+- URL 查询中的凭据键命中 `credential-0-2`；普通 HTTP 请求未命中规则，独立引擎返回 `allow`。
+
+这些用例验证纯函数裁决及规则叠加；具体工具的执行效果由宿主模式决定。`engine/engine.test.ts` 保留随附规则表的结构、词表和元数据检查，行为对照统一由上述语言中立 fixtures 维护。成对编写方法见 `constraints/vocabulary.md`。
 
 ## 7 个命中条件操作符
 

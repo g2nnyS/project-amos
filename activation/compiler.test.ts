@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { evaluatePolicy, evaluateWithMatches } from '../engine/engine.ts';
+import { loadFixtures } from '../engine/fixtures.test-support.ts';
 import { selectAdvisoryRules } from '../injector/select.ts';
 import { renderAdvisoryBlock } from '../injector/render.ts';
 import { createSnapshotStore } from '../storage/snapshot.ts';
@@ -261,35 +261,45 @@ test('the real YAML source compiles to the same expanded rules without changing 
   assert.equal(createSnapshotStore().load('constraints/rules.yaml', 'constraints/schema.json', { sessionWorkspace: '/work/golden' }).snapshot?.digest, legacy.snapshot.digest);
 });
 
-test('legacy fixture verdicts and fail-closed cases survive the offline activation path', () => {
-  for (const filename of readdirSync('fixtures').filter((name) => name.endsWith('.json'))) {
-    const fixtures = JSON.parse(readFileSync(join('fixtures', filename), 'utf8')) as {
-      name: string; table: unknown; action: unknown; now: string;
-      expect: { verdict: string; matched_rule_ids: string[]; error?: string };
-    }[];
-    for (const fixture of fixtures) {
-      let compiler;
-      try {
-        compiler = createProjectActivationCompiler({
-          rawSchema: RAW_SCHEMA, catalogVersion: 'fixture-v2', mandatoryRuleRefs: [],
-          rules: (Array.isArray(fixture.table) ? fixture.table : [fixture.table]).map((item) => ({
-            id: (item as Record<string, unknown>)?.id as string,
-            version: 1,
-            rule: item,
-            narrative: null,
-            provenance: { kind: 'legacy-constraints-yaml', sourceDigest: `sha256:${'a'.repeat(64)}` },
-            injection: null,
-          })),
-        });
-      } catch (error) {
-        assert.ok(error instanceof ActivationError, fixture.name);
-        assert.equal(fixture.expect.error, 'engine_error', fixture.name);
-        assert.equal(fixture.expect.verdict, 'deny', fixture.name);
-        continue;
-      }
-      const table = fixture.table as Record<string, unknown>[];
-      const snapshot = compiler.compile(project({ selectedRuleRefs: table.map((item) => ({ id: item.id as string, version: 1 })), advisoryBaselineRuleIds: [] }));
-      assert.deepEqual(evaluateWithMatches(fixture.action, snapshot.activeRules.map((item) => item.rule), Date.parse(fixture.now)), fixture.expect, fixture.name);
+test('all fixture verdicts and fail-closed cases survive the offline activation path', () => {
+  for (const fixture of loadFixtures()) {
+    const label = `${fixture.file}: ${fixture.name}`;
+    let compiler;
+    try {
+      compiler = createProjectActivationCompiler({
+        rawSchema: RAW_SCHEMA, catalogVersion: 'fixture-v2', mandatoryRuleRefs: [],
+        rules: (Array.isArray(fixture.table) ? fixture.table : [fixture.table]).map((item) => ({
+          id: (item as Record<string, unknown>)?.id as string,
+          version: 1,
+          rule: item,
+          narrative: null,
+          provenance: { kind: 'legacy-constraints-yaml', sourceDigest: `sha256:${'a'.repeat(64)}` },
+          injection: null,
+        })),
+      });
+    } catch (error) {
+      assert.ok(error instanceof ActivationError, label);
+      assert.equal(fixture.expect.error, 'engine_error', label);
+      assert.equal(fixture.expect.verdict, 'deny', label);
+      continue;
     }
+    const table = fixture.table as Record<string, unknown>[];
+    const input = project({
+      selectedRuleRefs: table.map((item) => ({ id: item.id as string, version: 1 })),
+      advisoryBaselineRuleIds: [],
+    });
+    const snapshot = compiler.compile({
+      ...input,
+      workspace: fixture.session_workspace ?? input.workspace,
+    });
+    assert.deepEqual(
+      evaluateWithMatches(
+        fixture.action,
+        snapshot.activeRules.map((item) => item.rule),
+        Date.parse(fixture.now),
+      ),
+      fixture.expect,
+      label,
+    );
   }
 });

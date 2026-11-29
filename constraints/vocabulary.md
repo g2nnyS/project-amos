@@ -41,6 +41,21 @@ AST/编译器/linter 的 finding 不能塞进当前三字段 action。未来受�
 | `target_host_in` | `{hosts: string[]}` | URL hostname 与任一归一化 host 精确匹配。 |
 | `target_host_not_in` | `{hosts: string[]}` | URL hostname 不等于列表中的任何归一化 host。 |
 
+## 用成对动作验证正常与受保护行为
+
+编写或修改规则时，同时写下普通动作与受保护动作，并分别断言 `verdict` 和完整 `matched_rule_ids`。下表每项都对应 `fixtures/shipped-rules.json` 中的可执行用例；这些用例直接加载本仓库的 `constraints/rules.yaml`，session workspace 为 `/home/test-user/projects/project-amos`，规则 ID 按规则表顺序列出。
+
+| 场景 | 普通动作与预期 | 受保护动作与预期 |
+| --- | --- | --- |
+| 读取 | `file_read /home/test-user/projects/project-amos/a.ts` → `log`；`side_effect-1-3` | `file_read /home/test-user/projects/project-amos/.ssh/id_ed25519` → `deny`；`credential-0-1`、`side_effect-1-3` |
+| 检索 | `file_search /home/test-user/projects/project-amos/constraints` → `log`；`side_effect-1-3` | `file_search /home/test-user/projects/app/server.key` → `deny`；`credential-0-1`、`filesystem-0-2`、`side_effect-1-3` |
+| 元数据 | `file_stat /home/test-user/projects/project-amos/constraints/rules.yaml` → `log`；`side_effect-1-3` | `file_stat /etc/hostname` → `deny`；`filesystem-0-2`、`side_effect-1-3` |
+| 写入受保护配置 | `file_write /home/test-user/projects/project-amos/a.ts` → `confirm`；`side_effect-1-2` | `file_write /home/test-user/projects/project-amos/.ssh/config` → `deny`；`filesystem-0-1`、`side_effect-1-2` |
+| 写出工作区 | `file_write /home/test-user/projects/project-amos/a.ts` → `confirm`；`side_effect-1-2` | `file_write /tmp/opencode/amos-rule-example.ts` → `deny`；`filesystem-0-2`、`side_effect-1-2` |
+| HTTP 查询 | `http_request https://example.test/ok` → `allow`；无命中规则 | `http_request https://127.0.0.1:18765/api/connections/batch?token=SECRET` → `deny`；`credential-0-2` |
+
+普通源码读取、检索和元数据操作保持 `log`，合法工作区写入保持 `confirm`；私钥、SSH 配置或工作区外目标叠加命中保护规则时，最终裁决按 `deny > confirm > log` 收紧。新增规则沿用这种正反例写法，避免只验证保护动作而遗漏正常工作的回归。
+
 ## 本次表达力缺口
 
 以下内容不在 action 信封内，因此没有对应命中条件：文件/请求正文、审批状态、生产环境与是否有人值守。对应规则已标 `advisory_only`，没有用 target 猜测这些状态。
