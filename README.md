@@ -69,7 +69,7 @@ npm run console:serve  # serve an existing build
 npm run service        # build and serve the API only
 ```
 
-Open the emitted `http://127.0.0.1:4310` URL. Keep the `127.0.0.1` host so Host/Origin checks remain active. On first run, set and confirm the login password; a browser session pastes `human.token` once, while the Tauri-started service receives its setup authorization through private IPC. Afterwards, sign in with the password.
+Open the emitted `http://127.0.0.1:4310` URL. Keep the `127.0.0.1` host so Host/Origin checks remain active. Sign in with the human token from `human.token`, or optionally set a login password. Setting a password requires the human token in a browser or a reused service; a Tauri-started service receives setup authorization through private IPC. The human token remains available as an alternative sign-in method.
 
 The default state directory is:
 
