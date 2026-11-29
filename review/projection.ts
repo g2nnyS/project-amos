@@ -22,6 +22,18 @@ export const REVIEW_REQUEST_FORMAT = 'amos-review-request';
 export const REVIEW_REQUEST_VERSION = 1;
 export const MAX_REVIEW_REQUEST_BYTES = 8192;
 
+const RETRY_FAILURE_CODES = ['timeout', 'network_error', 'denied', 'not_found', 'other'] as const;
+export type RetryFailureCode = typeof RETRY_FAILURE_CODES[number];
+export const MAX_PRIOR_FAILURES = 255;
+export const MAX_RETRY_ELAPSED_MS = 86_400_000;
+
+/** Observations of failed executions, scoped to one action and requirement. */
+export interface RetryContext {
+  readonly priorFailures: number;
+  readonly lastFailureCode: RetryFailureCode;
+  readonly elapsedTimeMs: number;
+}
+
 export interface ReviewProjectionInput {
   readonly attemptId: string;
   readonly action: { readonly tool: string; readonly operation: string; readonly target: string };
@@ -40,6 +52,7 @@ export interface ReviewProjectionInput {
   readonly targetEgress: 'workspace-relative' | 'denied';
   readonly questionVersion: string;
   readonly policyDigest: string;
+  readonly attemptContext?: RetryContext;
 }
 
 export interface ReviewProjection {
@@ -64,6 +77,7 @@ export interface ReviewProjection {
   readonly requirementText?: string;
   readonly questionVersion: string;
   readonly policyDigest: string;
+  readonly attemptContext?: RetryContext;
 }
 
 const INPUT_FIELDS = [
@@ -104,7 +118,8 @@ export const OUTSIDE_WORKSPACE = '[outside-workspace]';
  */
 export function buildReviewProjection(input: unknown): ReviewProjection {
   const record = readRecord(input);
-  assertExactFields(record, INPUT_FIELDS);
+  const hasRetry = Object.hasOwn(record, 'attemptContext');
+  assertExactFields(record, hasRetry ? [...INPUT_FIELDS, 'attemptContext'] : INPUT_FIELDS);
 
   const attemptId = readId(record.attemptId);
   const action = readAction(record.action);
@@ -138,49 +153,28 @@ export function buildReviewProjection(input: unknown): ReviewProjection {
     requirement.egress === 'allowed' &&
     requirementEgress === 'allowed';
 
-  const projection: ReviewProjection =
-    includeRequirementText && requirement !== null
-      ? {
-          format: REVIEW_REQUEST_FORMAT,
-          version: REVIEW_REQUEST_VERSION,
-          attemptId,
-          tool: action.tool,
-          operation: action.operation,
-          target,
-          requestDigest,
-          matchedRuleIds,
-          projectId,
-          sessionId,
-          epoch,
-          snapshotDigest,
-          capabilityId,
-          requestedBytes,
-          deadline,
-          requirementDigest,
-          requirementText: requirement.text,
-          questionVersion,
-          policyDigest,
-        }
-      : {
-          format: REVIEW_REQUEST_FORMAT,
-          version: REVIEW_REQUEST_VERSION,
-          attemptId,
-          tool: action.tool,
-          operation: action.operation,
-          target,
-          requestDigest,
-          matchedRuleIds,
-          projectId,
-          sessionId,
-          epoch,
-          snapshotDigest,
-          capabilityId,
-          requestedBytes,
-          deadline,
-          requirementDigest,
-          questionVersion,
-          policyDigest,
-        };
+  const projection: ReviewProjection = {
+    format: REVIEW_REQUEST_FORMAT,
+    version: REVIEW_REQUEST_VERSION,
+    attemptId,
+    tool: action.tool,
+    operation: action.operation,
+    target,
+    requestDigest,
+    matchedRuleIds,
+    projectId,
+    sessionId,
+    epoch,
+    snapshotDigest,
+    capabilityId,
+    requestedBytes,
+    deadline,
+    requirementDigest,
+    ...(includeRequirementText ? { requirementText: requirement.text } : {}),
+    questionVersion,
+    policyDigest,
+    ...(hasRetry ? { attemptContext: readRetryContext(record.attemptContext) } : {}),
+  };
 
   let serialized: string;
   try {
@@ -202,6 +196,27 @@ function readRecord(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+/**
+ * Validate the optional retry facts and return a frozen copy.
+ *
+ * The three fields are read once so a getter cannot swap them after
+ * validation; any extra field, missing field, out-of-range count, or unknown
+ * failure code is rejected. No raw failure text is ever accepted.
+ */
+export function readRetryContext(value: unknown): RetryContext {
+  const record = readRecord(value);
+  assertExactFields(record, ['priorFailures', 'lastFailureCode', 'elapsedTimeMs']);
+  const priorFailures = readSafeInteger(record.priorFailures);
+  const elapsedTimeMs = readSafeInteger(record.elapsedTimeMs);
+  const failureCode = record.lastFailureCode;
+  const lastFailureCode = RETRY_FAILURE_CODES.find(code => code === failureCode);
+  if (priorFailures < 1 || priorFailures > MAX_PRIOR_FAILURES ||
+      elapsedTimeMs > MAX_RETRY_ELAPSED_MS || lastFailureCode === undefined) {
+    throw new ReviewError('invalid_input');
+  }
+  return Object.freeze({ priorFailures, lastFailureCode, elapsedTimeMs });
+}
+
 function assertExactFields(
   record: Record<string, unknown>,
   allowed: readonly string[],
@@ -212,7 +227,7 @@ function assertExactFields(
     }
   }
   for (const key of allowed) {
-    if (!(key in record)) {
+    if (!Object.hasOwn(record, key)) {
       throw new ReviewError('invalid_input');
     }
   }
@@ -427,6 +442,14 @@ export function isReviewProjection(
   const allowed = new Set<string>(PROJECTION_FIELDS);
   if ('requirementText' in record) {
     allowed.add('requirementText');
+  }
+  if ('attemptContext' in record) {
+    allowed.add('attemptContext');
+    try {
+      readRetryContext(record.attemptContext);
+    } catch {
+      return false;
+    }
   }
   if (keys.length !== allowed.size) {
     return false;

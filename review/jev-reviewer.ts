@@ -242,6 +242,13 @@ export function createJevManagedReviewer(
                 projectId: projection.projectId,
                 capabilityId: projection.capabilityId,
                 matchedRuleIds: [...projection.matchedRuleIds],
+                ...(projection.attemptContext === undefined ? {} : {
+                  attemptContext: {
+                    priorFailures: projection.attemptContext.priorFailures,
+                    lastFailureCode: projection.attemptContext.lastFailureCode,
+                    elapsedTimeMs: projection.attemptContext.elapsedTimeMs,
+                  },
+                }),
               },
               { requirement, signal: controller.signal },
             ),

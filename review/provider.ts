@@ -13,6 +13,7 @@ import { ReviewError } from './errors.ts';
 import {
   MAX_REVIEW_REQUEST_BYTES,
   isReviewProjection,
+  readRetryContext,
   type ReviewProjection,
 } from './projection.ts';
 
@@ -181,7 +182,8 @@ export function createHttpReviewProvider(
  *
  * A hostile caller could supply getters whose values change between validation
  * and serialization. Copying first means the values that were validated are the
- * values that reach the wire, and no extra own fields can ride along.
+ * values that reach the wire, and no extra own fields can ride along. Retry
+ * facts are copied through the validator that guards the projection boundary.
  */
 function copyProjection(value: unknown): unknown {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -190,6 +192,10 @@ function copyProjection(value: unknown): unknown {
   try {
     const source = value as Record<string, unknown>;
     const ruleIds = source.matchedRuleIds;
+    const hasAttemptContext = Object.hasOwn(source, 'attemptContext');
+    const attemptContext = hasAttemptContext
+      ? readRetryContext(source.attemptContext)
+      : undefined;
     return {
       format: source.format,
       version: source.version,
@@ -212,6 +218,7 @@ function copyProjection(value: unknown): unknown {
         : {}),
       questionVersion: source.questionVersion,
       policyDigest: source.policyDigest,
+      ...(attemptContext === undefined ? {} : { attemptContext }),
     };
   } catch {
     return null;

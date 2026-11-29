@@ -10,6 +10,7 @@ import {
   project as projectInput,
 } from '../../activation/test-support.ts';
 import type { VersionedRule } from '../../activation/types.ts';
+import { JEV_QUESTION_SET_VERSION } from '../../decision/jev.ts';
 import { createOpenCodeV2Plugin } from './index.ts';
 
 const ROOT = process.cwd();
@@ -496,7 +497,7 @@ test('a Jev reviewer config with an unreadable config file fails closed', async 
   const polish = {
     id: 'policy_1',
     model: 'jev-latest',
-    questionVersion: 'jev-questions/v2',
+    questionVersion: JEV_QUESTION_SET_VERSION,
     minConfidence: 0.7,
     maxRisk: 0.5,
     timeoutMs: 2_000,
@@ -523,7 +524,7 @@ test('a Jev reviewer config with an unreadable config file fails closed', async 
           format: 'amos-review-calibration',
           version: 1,
           model: 'jev-latest',
-          questionVersion: 'jev-questions/v2',
+          questionVersion: JEV_QUESTION_SET_VERSION,
           policyDigest: polish.policyDigest,
           caseSetDigest: `sha256:${'f'.repeat(64)}`,
           cases: 10,

@@ -6,6 +6,7 @@ import {
   MAX_REVIEW_REQUEST_BYTES,
   OUTSIDE_WORKSPACE,
   buildReviewProjection,
+  isReviewProjection,
 } from './projection.ts';
 import {
   makeFrame,
@@ -200,4 +201,29 @@ test('projection and its rule list are frozen', () => {
   assert.equal(Object.isFrozen(projection.matchedRuleIds), true);
   assert.equal(Reflect.set(projection, 'target', 'other.ts'), false);
   assert.equal(Reflect.set(projection.matchedRuleIds, '0', 'other'), false);
+});
+
+test('retry facts are optional, copied and frozen, and survive JSON transport', () => {
+  const context = { priorFailures: 1, lastFailureCode: 'timeout' as const, elapsedTimeMs: 725 };
+  const projected = buildReviewProjection(makeProjectionInput({ attemptContext: context }));
+  context.priorFailures = 4;
+  assert.equal(projected.attemptContext?.priorFailures, 1);
+  assert.ok(Object.isFrozen(projected.attemptContext));
+  assert.ok(isReviewProjection(JSON.parse(JSON.stringify(projected))));
+  assert.ok(!Object.hasOwn(buildReviewProjection(makeProjectionInput()), 'attemptContext'));
+});
+
+test('both projection boundaries reject malformed retry facts and arbitrary text', () => {
+  const first = buildReviewProjection(makeProjectionInput());
+  const valid = { priorFailures: 1, lastFailureCode: 'other', elapsedTimeMs: 0 };
+  for (const attemptContext of [
+    undefined, null, {}, [], { ...valid, message: 'raw tool failure' },
+    { ...valid, lastFailureCode: 'raw tool failure' }, { ...valid, elapsedTimeMs: -1 },
+    { ...valid, elapsedTimeMs: 86_400_001 }, { ...valid, priorFailures: 0 },
+    { ...valid, priorFailures: 256 }, { ...valid, priorFailures: 1.5 },
+  ]) {
+    assert.throws(() => buildReviewProjection({ ...makeProjectionInput(), attemptContext }),
+      isErrorCode('invalid_input'));
+    assert.equal(isReviewProjection({ ...first, attemptContext }), false);
+  }
 });

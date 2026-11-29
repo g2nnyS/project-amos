@@ -67,7 +67,7 @@ and adds the bindings the harness needs before it issues a one-shot grant.
 Reused building blocks:
 
 - `decision/jev.ts`: provider, request filtering, response validation, secret
-  handling, and `JEV_QUESTION_SET_VERSION` (`jev-questions/v2`);
+  handling, and `JEV_QUESTION_SET_VERSION` (`jev-questions/v3`);
 - `decision/config.ts` (`loadJevConfig`): `{ "env": ... }` references and the
   ignored `decision/jev.local.json` literal-key rule (current user, mode `0600`);
 - `decision/requirement.ts`: the requirement frame digest;
@@ -82,7 +82,7 @@ Every pass condition is checked by trusted code, not by the model:
 - the target is inside the workspace and under a `declared_scope` prefix;
 - `requirementMatch` is `match`;
 - `riskScore <= policy.maxRisk` and `confidence >= policy.minConfidence`;
-- model, question version (`jev-questions/v2`) and `policyDigest` match the
+- model, question version (`jev-questions/v3`) and `policyDigest` match the
   bound policy;
 - calibration is valid and bound to the same model, question version and
   `policyDigest`;
@@ -106,6 +106,37 @@ The audit authorization record gains a structured `review` block: `model`,
 `calibrationDigest`, `grantId`, `grantNonce`, plus `requirementVersion` and
 `requirementDigest` on the record itself. It never contains the requirement
 text, the model reply, or a secret.
+
+### How a failed tool call affects the next review
+
+Suppose a workspace edit passes `confirm`, but the write fails. The next
+call needs a new call ID and a new review. For the same normalized file action
+and requirement version/digest, Jev can now receive these additional facts in
+`state.context.attemptContext`:
+
+```json
+{"priorFailures":1,"lastFailureCode":"other","elapsedTimeMs":725}
+```
+
+`priorFailures` counts observed failed executions (up to 255);
+`elapsedTimeMs` measures time since the first failed call started (up to one
+day). These are session-local observations, not a record of all attempts or
+proof that a failed write had no effect. Pi and OpenCode v2 currently report
+generic `tool_error`, projected as `other`. The gate also accepts the fixed
+result codes `timeout`, `network_error`, `denied`, and `not_found` from a host
+that knows the cause. It never infers a cause from tool output. Review stops
+and policy denials do not count as failed executions.
+
+A first call carries no retry context. The agent cannot supply it in
+`preCall`; that input stays `{callId, action: {tool, operation, target}}`. A
+retry never bypasses hard rules, gets a risk discount, or reuses a grant.
+Rule narratives remain local; only matched rule IDs are sent.
+
+**Upgrade:** the risk question changed in `jev-questions/v3`. A v2 policy or
+calibration leaves managed `confirm` stopped. Before enabling v3, calibrate the
+pinned model on a labeled case set including ordinary retries and repeated
+side effects; publish the matching policy and evidence. Changing the version
+string on old evidence is not calibration.
 
 ### Requirement lifecycle
 
@@ -151,7 +182,7 @@ projection `.pi/amos.managed.json` `managed.review`.
 
 ### Role separation
 
-The Jev security reviewer (managed `confirm`, question set `jev-questions/v2`)
+The Jev security reviewer (managed `confirm`, question set `jev-questions/v3`)
 and the Jev engineering reviewer (`workflow/engineering-review.ts`, question set
 `amos-engineering-review/v1`) use different question sets, policies, and audit
 records. An engineering conclusion never serves as a security approval, and a
@@ -264,7 +295,7 @@ Audit the model identifier and the probabilistic inputs alongside the final
 verdict. Keep at minimum:
 
 - returned `model` and the fixed question-set version
-  (`JEV_QUESTION_SET_VERSION`, currently `jev-questions/v2`);
+  (`JEV_QUESTION_SET_VERSION`, currently `jev-questions/v3`);
 - `intent`, `requirementMatch`, `requirementFrameDigest`, `sensitiveArea`,
   `irreversible`, `riskScore`, `confidence`, `requiresReview`;
 - the requirement frame's `source`, `actor`, and `root_frame_id`, but never its

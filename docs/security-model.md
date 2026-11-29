@@ -37,7 +37,7 @@ required before `deny` or `confirm` can be described as a general security bound
   `actor: "user"`); matching frame and projection digests; egress allowed on both
   the frame and the policy; a target inside the workspace and under
   `declared_scope`; `requirementMatch: "match"`; `riskScore <= policy.maxRisk`;
-  `confidence >= policy.minConfidence`; model, `jev-questions/v2` question
+  `confidence >= policy.minConfidence`; model, `jev-questions/v3` question
   version and `policyDigest` bound to the same policy; valid calibration bound to
   that model, question version and policy digest; and an unexpired deadline.
 - One approval yields one one-use grant, bound to the action digest, snapshot,
@@ -170,7 +170,7 @@ Requirement text is user content. Sending it to a hosted assessor requires
 `egress_denied`. Audit records carry the frame digest and provenance only, never the
 text or declared scope.
 
-Implementation status: the frame type, Jev question set v2, digest binding, and
+Implementation status: the frame type, Jev question set v3, digest binding, and
 combination table exist in `decision/`. The opt-in engineering workflow gate captures
 frames and uses them for its shell-assessment path; the separate security observer
 does not become an enforcement boundary through that integration. The managed
