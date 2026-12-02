@@ -14,6 +14,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { homedir } from 'node:os';
 
 export type RequirementSource = 'user_message' | 'delegated';
 export type RequirementActor = 'user' | 'agent';
@@ -181,19 +182,67 @@ export interface RequirementEgressProjection {
   readonly frame_digest: string;
 }
 
+/** The alias that replaces the current account's absolute home prefix. */
+export const HOME_REDACTION_ALIAS = '~';
+
+/**
+ * Replace the current account's absolute home prefix with `~`.
+ *
+ * The exact home directory is replaced even when it follows adjacent prose
+ * characters, followed by a path separator or the end of the string. Another
+ * account's `/home/<name>` stays literal, and a longer name such as
+ * `/home/alice2` or `/home/alice-other` is not treated as this account's home.
+ * The replacement is lexical; it does not resolve symlinks or establish object
+ * identity.
+ *
+ * The optional `homeDirectory` exists for deterministic tests. Production
+ * egress uses `os.homedir()` through `requirementEgressProjection`.
+ */
+export function redactHomePath(
+  value: string,
+  homeDirectory: string = homedir(),
+): string {
+  const home = normalizeHomeDirectory(homeDirectory);
+  if (home === null || !value.includes(home)) {
+    return value;
+  }
+  const escaped = home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return value.replace(
+    new RegExp(`${escaped}(?=$|[\\\\/])`, 'g'),
+    HOME_REDACTION_ALIAS,
+  );
+}
+
 /**
  * The only shape allowed to leave the process. Callers must check
  * `frame.egress === "allowed"` first; the provider enforces the same rule.
+ *
+ * The current user's canonical home prefix (`os.homedir()`) is redacted from
+ * both `text` and `declared_scope` so the account name does not reach the
+ * hosted assessor. The digest still covers the original captured frame, so
+ * redaction never changes the binding between Jev facts and the requirement.
+ * The managed reviewer and the decision sensor share this one egress form.
  */
 export function requirementEgressProjection(
   frame: RequirementFrame,
 ): RequirementEgressProjection {
   return Object.freeze({
-    text: frame.text,
-    declared_scope: Object.freeze([...frame.declared_scope]),
+    text: redactHomePath(frame.text),
+    declared_scope: Object.freeze(
+      frame.declared_scope.map((item) => redactHomePath(item)),
+    ),
     source: frame.source,
     frame_digest: requirementFrameDigest(frame),
   });
+}
+
+function normalizeHomeDirectory(value: string): string | null {
+  if (typeof value !== 'string' || value.length === 0) {
+    return null;
+  }
+  const trimmed = value.replace(/[\\/]+$/, '');
+  // `/` and `\` alone are not account homes and must not match every path.
+  return trimmed.length === 0 ? null : trimmed;
 }
 
 /** Structural validation for frames crossing a trust boundary. */

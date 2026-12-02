@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import type { AuditAction } from "../../storage/jsonl.ts";
 import {
@@ -151,6 +151,13 @@ interface HookDomain<Events extends Record<string, unknown>> {
 }
 
 interface SessionDomain {
+  get?: (input: { sessionID: string }) => Promise<unknown>;
+  prompt?: (input: {
+    sessionID: string;
+    text: string;
+    delivery: "steer" | "queue";
+    metadata: Record<string, string>;
+  }) => Promise<unknown>;
   hook: {
     (
       name: "prompt",
@@ -174,6 +181,17 @@ interface SessionDomain {
 }
 
 type PluginContext = {
+  command?: {
+    transform: (install: (editor: {
+      add(command: {
+        name: string;
+        description: string;
+        execute(input: {
+          sessionID: string; prompt: { text: string }; delivery: "steer" | "queue";
+        }): Promise<void>;
+      }): void;
+    }) => void) => Promise<Registration>;
+  };
   location: { directory: string };
   options: Record<string, unknown>;
   tool: HookDomain<{ "execute.before": ToolEvent; "execute.after": ToolEvent }>;
@@ -939,6 +957,11 @@ export function createOpenCodeV2Plugin(deps: WorkflowGateDeps = {}) {
       }
 
       const managedRequested = managedConfig !== null || managedError;
+      const requireDirectCommand = managedReview?.policy.targetEgress === "controlled-outside";
+      // Command arguments are available before Markdown/template expansion.
+      // Receipts exist only during admission; metadata alone is never trusted.
+      const admissions = new Map<string, { nonce: string; text: string }>();
+      const capturedDigests = new Map<string, string>();
 
       function managedRequirementRegistry(
         activation: ActivationRuntime | null,
@@ -976,7 +999,7 @@ export function createOpenCodeV2Plugin(deps: WorkflowGateDeps = {}) {
           return;
         }
         try {
-          registry.captureUserMessage({
+          const captured = registry.captureUserMessage({
             sessionId: safeManagedSessionId(sessionID),
             text,
             egress,
@@ -985,6 +1008,13 @@ export function createOpenCodeV2Plugin(deps: WorkflowGateDeps = {}) {
             capturedBy: "harness",
             epoch: managedActivation?.epoch ?? 0,
           });
+          if (requireDirectCommand && captured.status === "captured") {
+            capturedDigests.set(sessionID, captured.digest);
+            if (capturedDigests.size > MAX_MANAGED_SESSIONS) {
+              const oldest = capturedDigests.keys().next().value;
+              if (oldest !== undefined) capturedDigests.delete(oldest);
+            }
+          }
         } catch {
           // The gate resolves the persisted state and stops when not ready.
         }
@@ -1004,6 +1034,10 @@ export function createOpenCodeV2Plugin(deps: WorkflowGateDeps = {}) {
         }
       }
 
+      // A newer prompt supersedes the previous turn even while the host is
+      // resolving its provenance. A slower lookup must not restore stale text.
+      const pendingPromptOrigins = new Map<string, symbol>();
+
       function managedRequirementState(
         sessionID: string,
       ): HarnessRequirementState {
@@ -1013,6 +1047,7 @@ export function createOpenCodeV2Plugin(deps: WorkflowGateDeps = {}) {
           version: null,
           digest: null,
         };
+        if (pendingPromptOrigins.has(sessionID)) return unavailable;
         const registry = managedRequirementRegistry(managedActivation);
         if (registry === null) {
           return unavailable;
@@ -1022,6 +1057,8 @@ export function createOpenCodeV2Plugin(deps: WorkflowGateDeps = {}) {
             safeManagedSessionId(sessionID),
             managedActivation?.epoch ?? 0,
           );
+          if (requireDirectCommand && resolved.status === "ready" &&
+              capturedDigests.get(sessionID) !== resolved.digest) return unavailable;
           return {
             status: resolved.status,
             frame: resolved.frame,
@@ -1271,7 +1308,27 @@ export function createOpenCodeV2Plugin(deps: WorkflowGateDeps = {}) {
           // means a later required decision fails closed.
           if (managedRequested) {
             if (sessionID !== null) {
-              if (text === null) {
+              const admission = admissions.get(sessionID);
+              admissions.delete(sessionID);
+              capturedDigests.delete(sessionID);
+              const fromCommand = admission !== undefined && admission.text === text &&
+                isRecord(event.metadata) && event.metadata.amosRequirement === admission.nonce;
+              if (fromCommand && isRecord(event.metadata)) delete event.metadata.amosRequirement;
+              // V2 delivers subagent tasks through this same prompt hook. The
+              // parent relationship comes from the host, never the prompt.
+              const turn = Symbol();
+              pendingPromptOrigins.set(sessionID, turn);
+              let rootSession = false;
+              try {
+                const info = await ctx.session?.get?.({ sessionID });
+                rootSession = isRecord(info) && info.id === sessionID &&
+                  info.parentID === undefined;
+              } catch {
+                // An unavailable host lookup cannot establish human provenance.
+              }
+              if (pendingPromptOrigins.get(sessionID) !== turn) return;
+              pendingPromptOrigins.delete(sessionID);
+              if (!rootSession || text === null || (requireDirectCommand && !fromCommand)) {
                 requirements.clear(sessionID);
                 revokeManagedRequirement(sessionID);
               } else {
@@ -1852,6 +1909,26 @@ export function createOpenCodeV2Plugin(deps: WorkflowGateDeps = {}) {
         });
       }
       if (managedRequested) {
+        if (requireDirectCommand && ctx.command && ctx.session?.prompt) {
+          await register(ctx.command.transform(editor => editor.add({
+            name: "amos-require",
+            description: "Submit a direct human requirement for Amos managed review",
+            async execute({ sessionID, prompt, delivery }) {
+              // Use only the typed argument, never attachment contents, shell
+              // interpolation, or the output of another command.
+              const receipt = { nonce: randomUUID(), text: prompt.text };
+              admissions.set(sessionID, receipt);
+              try {
+                await ctx.session!.prompt!({
+                  sessionID, text: receipt.text, delivery,
+                  metadata: { amosRequirement: receipt.nonce },
+                });
+              } finally {
+                if (admissions.get(sessionID) === receipt) admissions.delete(sessionID);
+              }
+            },
+          })));
+        }
         await register(
           ctx.tool.hook("execute.after", onToolExecuteAfter),
         );

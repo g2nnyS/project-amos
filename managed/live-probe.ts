@@ -303,7 +303,7 @@ function preflight(): PreflightResult {
   if (policy.requirementEgress !== 'allowed') {
     return skip('policy_requirement_egress_denied', ['policy']);
   }
-  if (policy.targetEgress !== 'workspace-relative') {
+  if (policy.targetEgress === 'denied') {
     return skip('policy_target_egress_denied', ['policy']);
   }
   if (policy.model !== jev.config.defaultModel) {

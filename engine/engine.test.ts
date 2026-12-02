@@ -696,7 +696,7 @@ test('real constraints/rules.yaml matches the frozen G0 vocabulary and metadata'
   const rules = loaded.snapshot.table as unknown as Array<Record<string, unknown>>;
 
   assert.ok(Array.isArray(rules));
-  assert.equal(rules.length, 21);
+  assert.equal(rules.length, 24);
 
   for (const rule of rules) {
     for (const field of [
@@ -731,12 +731,12 @@ test('real constraints/rules.yaml matches the frozen G0 vocabulary and metadata'
 
   const deterministic = rules.filter((rule) => rule.expressivity === 'deterministic');
   const advisory = rules.filter((rule) => rule.expressivity === 'advisory_only');
-  assert.equal(deterministic.length, 6);
+  assert.equal(deterministic.length, 9);
   assert.equal(advisory.length, 15);
 
   const security = rules.filter((rule) => rule.policy_class === 'security');
   const engineering = rules.filter((rule) => rule.policy_class === 'engineering');
-  assert.equal(security.length, 9);
+  assert.equal(security.length, 12);
   assert.equal(engineering.length, 12);
 
   for (const rule of deterministic) {

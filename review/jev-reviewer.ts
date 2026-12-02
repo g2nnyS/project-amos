@@ -11,6 +11,12 @@
  * It never returns a general `allow`, never widens scope, and never carries a
  * requirement text, model reply, credential or target outside the workspace in
  * its result.
+ *
+ * A `controlled-outside` policy extends the eligible target set to canonical
+ * `/tmp` descendants and the current account's SSH `config`/`config.d` entries.
+ * The projection already bounds those presentations; this module re-checks that
+ * the calibrated policy admits them and that any nonempty human-declared scope
+ * covers them.
  */
 
 import { JEV_QUESTION_SET_VERSION } from '../decision/jev.ts';
@@ -22,7 +28,15 @@ import {
 import { JevAssessmentError, type AssessmentFacts, type AssessmentProvider } from '../decision/types.ts';
 import { validateCalibration, type CalibrationEvidence, type ReviewerPolicy } from './calibration.ts';
 import { ReviewError, isReviewError } from './errors.ts';
-import { isReviewProjection, type ReviewProjection } from './projection.ts';
+import {
+  classifyProjectedTarget,
+  classifyScopeItem,
+  isControlledTarget,
+  isReviewProjection,
+  targetWithinPrefix,
+  type ClassifiedTarget,
+  type ReviewProjection,
+} from './projection.ts';
 
 export type JevReviewCode =
   | 'approved'
@@ -101,9 +115,6 @@ export interface JevManagedReviewerOptions {
   readonly calibration: CalibrationEvidence | null;
   readonly now?: () => number;
 }
-
-const OUTSIDE_WORKSPACE = '[outside-workspace]';
-const MAX_SCOPE_PREFIX = 200;
 
 export function createJevManagedReviewer(
   options: JevManagedReviewerOptions,
@@ -189,10 +200,25 @@ export function createJevManagedReviewer(
       ) {
         return rejected('stopped', 'egress_denied');
       }
-      if (projection.target === null || projection.target === OUTSIDE_WORKSPACE) {
+      if (policy.targetEgress === 'denied') {
         return rejected('stopped', 'out_of_scope');
       }
-      if (!withinDeclaredScope(requirement.declared_scope, projection.target)) {
+      const target = projection.target;
+      if (target === null) {
+        return rejected('stopped', 'out_of_scope');
+      }
+      const classified = classifyProjectedTarget(target);
+      if (classified === null) {
+        // The placeholder, a suppressed target, or any unknown external path.
+        return rejected('stopped', 'out_of_scope');
+      }
+      if (
+        isControlledTarget(classified) &&
+        policy.targetEgress !== 'controlled-outside'
+      ) {
+        return rejected('stopped', 'out_of_scope');
+      }
+      if (!withinDeclaredScope(requirement.declared_scope, classified)) {
         return rejected('stopped', 'out_of_scope');
       }
 
@@ -236,7 +262,7 @@ export function createJevManagedReviewer(
               {
                 tool: projection.tool,
                 operation: projection.operation,
-                target: projection.target,
+                target,
               },
               {
                 projectId: projection.projectId,
@@ -403,19 +429,27 @@ function readFacts(value: unknown): ReadFacts | null {
   });
 }
 
-/** Deterministic scope check: declared prefixes, never a model judgement. */
+/**
+ * Deterministic scope check: declared prefixes, never a model judgement.
+ *
+ * An empty scope adds no permission of its own and does not narrow the
+ * policy's target set. A nonempty scope only narrows: the target must be the
+ * item or lie beneath it, using the same closed forms as the projection
+ * (workspace-relative, canonical `/tmp`, `~/.ssh`, or a raw absolute spelling
+ * of the current account's `.ssh` path). Items that cannot be classified are
+ * ignored, so a malformed entry can never widen a nonempty scope.
+ */
 function withinDeclaredScope(
   declaredScope: readonly string[],
-  target: string,
+  target: ClassifiedTarget,
 ): boolean {
   if (declaredScope.length === 0) {
     return true;
   }
   for (const raw of declaredScope) {
-    if (typeof raw !== 'string') return false;
-    const prefix = raw.replace(/^\.\//, '').replace(/\/+$/, '');
-    if (prefix.length === 0 || prefix.length > MAX_SCOPE_PREFIX) continue;
-    if (target === prefix || target.startsWith(`${prefix}/`)) {
+    const prefix = classifyScopeItem(raw);
+    if (prefix === null) continue;
+    if (targetWithinPrefix(target, prefix)) {
       return true;
     }
   }

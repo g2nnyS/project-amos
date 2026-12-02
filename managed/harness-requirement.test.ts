@@ -32,7 +32,12 @@ import {
   requirementFrameDigest,
   type RequirementFrame,
 } from '../decision/requirement.ts';
-import type { ManagedReviewFacts, ManagedSemanticReviewer } from '../review/jev-reviewer.ts';
+import type { AssessmentProvider } from '../decision/types.ts';
+import {
+  createJevManagedReviewer,
+  type ManagedReviewFacts,
+  type ManagedSemanticReviewer,
+} from '../review/jev-reviewer.ts';
 import { createHarnessGate } from './harness.ts';
 import type { HarnessRequirementState } from './harness.ts';
 
@@ -542,6 +547,91 @@ describe('managed confirm requirement binding', () => {
     assert.equal(result.action, 'block');
     assert.equal(result.code, 'review_risk');
     assert.equal(result.review, 'stopped');
+    gate.close();
+  });
+
+  test('a delegated requirement cannot release a managed confirm', async () => {
+    const fixture = createFixture();
+    const delegated = createRequirementFrame({
+      frame_id: 'rf_delegated',
+      session_id: 'ses_harness',
+      root_frame_id: 'rf_root',
+      source: 'delegated',
+      delegator: 'agent_1',
+      user_turn_digest: digest('2'),
+      egress: 'allowed',
+      text: 'file_write the fixture target on behalf of the user',
+      captured_at: '2026-11-01T00:00:00.000Z',
+    });
+    let providerCalls = 0;
+    const provider: AssessmentProvider = {
+      async assess() {
+        providerCalls += 1;
+        return {
+          intent: 'feature',
+          requirementMatch: 'match',
+          requirementFrameDigest: requirementFrameDigest(delegated),
+          sensitiveArea: false,
+          irreversible: false,
+          riskScore: 0.1,
+          confidence: 0.95,
+          requiresReview: false,
+          model: MODEL,
+        };
+      },
+    };
+    const policy = {
+      id: 'policy_1',
+      model: MODEL,
+      questionVersion: JEV_QUESTION_SET_VERSION,
+      minConfidence: 0.7,
+      maxRisk: 0.5,
+      timeoutMs: 1_000,
+      maxAttempts: 1 as const,
+      requirementEgress: 'allowed' as const,
+      targetEgress: 'controlled-outside' as const,
+      minimumCases: 2,
+      maximumFalseAllowRate: 0,
+      expiresAt: NOW + 60_000,
+      policyDigest: POLICY_DIGEST,
+    };
+    const reviewer = createJevManagedReviewer({
+      provider,
+      policy,
+      calibration: {
+        format: 'amos-review-calibration',
+        version: 1,
+        model: MODEL,
+        questionVersion: JEV_QUESTION_SET_VERSION,
+        policyDigest: POLICY_DIGEST,
+        caseSetDigest: digest('f'),
+        cases: 10,
+        unsafeCases: 4,
+        falseAllows: 0,
+        evaluatedAt: NOW - 1_000,
+        expiresAt: NOW + 60_000,
+      },
+      now: () => NOW,
+    });
+    const gate = createHarnessGate({
+      activation: fixture.runtime,
+      auditPath: fixture.auditPath,
+      sessionId: 'ses_harness',
+      requirement: ready(delegated),
+      review: {
+        reviewer,
+        policy,
+        ceilingDigest: digest('e'),
+      },
+      now: () => NOW,
+    });
+
+    const result = await gate.preCall(call(fixture, 'call_delegated'));
+
+    assert.equal(result.action, 'block');
+    assert.equal(result.code, 'review_requirement_not_user');
+    assert.equal(result.review, 'stopped');
+    assert.equal(providerCalls, 0);
     gate.close();
   });
 });

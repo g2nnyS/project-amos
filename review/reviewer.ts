@@ -6,7 +6,8 @@
  * projection/schema/calibration/deadline tightening logic and its tests so a
  * second semantic judgement cannot be reintroduced by wiring a neutral
  * provider: it can only tighten, never widen, and it never reads a requirement
- * from a tool result, file, or model output.
+ * from a tool result, file, or model output. Controlled external targets never
+ * reach the provider under a `workspace-relative` or `denied` target ceiling.
  */
 
 import {
@@ -14,9 +15,13 @@ import {
   validateCalibration,
   type CalibrationEvidence,
   type ReviewerPolicy,
+  type TargetEgress,
 } from './calibration.ts';
 import { ReviewError, isReviewError } from './errors.ts';
 import {
+  OUTSIDE_WORKSPACE,
+  classifyProjectedTarget,
+  isControlledTarget,
   isReviewProjection,
   type ReviewProjection,
 } from './projection.ts';
@@ -115,9 +120,10 @@ export function createBoundedReviewer(
       if (
         (policy.requirementEgress === 'denied' &&
           projection.requirementText !== undefined) ||
-        (policy.targetEgress === 'denied' && projection.target !== null)
+        !targetEgressAllows(policy.targetEgress, projection.target)
       ) {
-        // The calibrated policy's egress ceilings also bind the projection.
+        // The calibrated egress ceilings bind the projection; a controlled
+        // external target requires an explicit `controlled-outside` policy.
         return { status: 'failed', code: 'projection_binding' };
       }
       if (provider.model !== policy.model) {
@@ -216,6 +222,29 @@ export function createBoundedReviewer(
       }
     },
   };
+}
+
+/**
+ * A controlled external target never leaves the process unless the calibrated
+ * policy names `controlled-outside`. `denied` admits no target at all.
+ */
+function targetEgressAllows(
+  targetEgress: TargetEgress,
+  target: string | null,
+): boolean {
+  if (targetEgress === 'denied') {
+    return target === null;
+  }
+  if (target === null || target === OUTSIDE_WORKSPACE) {
+    return true;
+  }
+  const classified = classifyProjectedTarget(target);
+  if (classified === null) {
+    return false;
+  }
+  return (
+    !isControlledTarget(classified) || targetEgress === 'controlled-outside'
+  );
 }
 
 function readFacts(value: unknown): ReviewProviderFacts | null {

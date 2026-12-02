@@ -5,6 +5,7 @@ import {
   REVIEW_CALIBRATION_FORMAT,
   validateCalibration,
 } from './calibration.ts';
+import { JEV_QUESTION_SET_VERSION } from '../decision/jev.ts';
 import { makeEvidence, makePolicy, NOW } from './test-support.ts';
 
 test('valid calibration evidence passes', () => {
@@ -42,6 +43,20 @@ test('model, question version, and policy digest mismatches fail closed', () => 
       ok: false,
       code: 'binding',
     });
+  }
+});
+
+test('evidence from a previous Jev question set cannot calibrate v4', () => {
+  const policy = makePolicy({ questionVersion: JEV_QUESTION_SET_VERSION });
+  for (const previous of ['jev-questions/v2', 'jev-questions/v3']) {
+    assert.deepEqual(
+      validateCalibration(
+        policy,
+        makeEvidence({ questionVersion: previous }),
+        NOW,
+      ),
+      { ok: false, code: 'binding' },
+    );
   }
 });
 

@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { homedir } from 'node:os';
+import { posix } from 'node:path';
 import { describe, it } from 'node:test';
 
 import { LOCAL_REVIEWER_MODEL, createLocalReviewProvider, localReviewFacts } from './local-provider.ts';
-import { buildReviewProjection } from './projection.ts';
+import { OUTSIDE_WORKSPACE, buildReviewProjection } from './projection.ts';
 import { makeProjectionInput } from './test-support.ts';
 import type { LocalReviewPolicy } from './local-provider.ts';
+
+const HOME = posix.normalize(homedir()).replace(/\/+$/, '');
 
 const POLICY: LocalReviewPolicy = {
   allowedTools: ['write'],
@@ -15,11 +19,31 @@ const POLICY: LocalReviewPolicy = {
   confidence: 0.9,
 };
 
+const CONTROLLED_POLICY: LocalReviewPolicy = {
+  ...POLICY,
+  allowedTargets: [
+    'src/approved',
+    '/tmp/amos-work',
+    '~/.ssh/config',
+    '~/.ssh/config.d/known.conf',
+  ],
+  deniedTargets: ['src/approved/secret', '/tmp/amos-work/secret'],
+};
+
 function projection(target = '/ws/src/approved/a.ts') {
   return buildReviewProjection(
     makeProjectionInput({
       action: { tool: 'write', operation: 'file_write', target },
       targetEgress: 'workspace-relative',
+    }),
+  );
+}
+
+function controlledProjection(target: string) {
+  return buildReviewProjection(
+    makeProjectionInput({
+      action: { tool: 'write', operation: 'file_write', target },
+      targetEgress: 'controlled-outside',
     }),
   );
 }
@@ -100,5 +124,112 @@ describe('local deterministic reviewer', () => {
         risk: 2,
       }),
     );
+  });
+
+  it('requires an explicit target entry for controlled external paths', () => {
+    const tmp = controlledProjection('/tmp/amos-work/a.ts');
+    assert.equal(tmp.target, '/tmp/amos-work/a.ts');
+
+    // A workspace-only allow list never admits an external target.
+    assert.equal(localReviewFacts(POLICY, tmp).withinScope, false);
+    assert.equal(localReviewFacts(CONTROLLED_POLICY, tmp).withinScope, true);
+
+    if (HOME === '/') return;
+    const ssh = controlledProjection(`${HOME}/.ssh/config`);
+    assert.equal(ssh.target, '~/.ssh/config');
+    assert.equal(localReviewFacts(POLICY, ssh).withinScope, false);
+    assert.equal(localReviewFacts(CONTROLLED_POLICY, ssh).withinScope, true);
+  });
+
+  it('matches controlled entries by form and exact entry, with deny overriding', () => {
+    const allowedTmp = localReviewFacts(
+      CONTROLLED_POLICY,
+      controlledProjection('/tmp/amos-work/deep/a.ts'),
+    );
+    assert.equal(allowedTmp.withinScope, true);
+
+    const deniedTmp = localReviewFacts(
+      CONTROLLED_POLICY,
+      controlledProjection('/tmp/amos-work/secret/a.ts'),
+    );
+    assert.equal(deniedTmp.withinScope, false);
+
+    assert.equal(
+      localReviewFacts(CONTROLLED_POLICY, controlledProjection('/tmp/amos-work2/a.ts'))
+        .withinScope,
+      false,
+    );
+    if (HOME === '/') return;
+
+    assert.equal(
+      localReviewFacts(
+        CONTROLLED_POLICY,
+        controlledProjection(`${HOME}/.ssh/config.d/known.conf`),
+      ).withinScope,
+      true,
+    );
+    assert.equal(
+      localReviewFacts(
+        CONTROLLED_POLICY,
+        controlledProjection(`${HOME}/.ssh/config.d/other.conf`),
+      ).withinScope,
+      false,
+    );
+    assert.equal(
+      localReviewFacts(
+        { ...CONTROLLED_POLICY, allowedTargets: ['~/.ssh'] },
+        controlledProjection(`${HOME}/.ssh/config.d/other.conf`),
+      ).withinScope,
+      true,
+    );
+    assert.equal(
+      localReviewFacts(
+        CONTROLLED_POLICY,
+        controlledProjection(`${HOME}-other/.ssh/config`),
+      ).withinScope,
+      false,
+    );
+  });
+
+  it('denies a suppressed or outside placeholder target', () => {
+    const suppressed = buildReviewProjection(
+      makeProjectionInput({
+        action: { tool: 'write', operation: 'file_write', target: '/tmp/amos-work/a.ts' },
+        targetEgress: 'denied',
+      }),
+    );
+    assert.equal(suppressed.target, null);
+    assert.equal(localReviewFacts(CONTROLLED_POLICY, suppressed).withinScope, false);
+
+    const unknown = buildReviewProjection(
+      makeProjectionInput({
+        action: { tool: 'write', operation: 'file_write', target: '/etc/passwd' },
+        targetEgress: 'controlled-outside',
+      }),
+    );
+    assert.equal(unknown.target, OUTSIDE_WORKSPACE);
+    assert.equal(localReviewFacts(CONTROLLED_POLICY, unknown).withinScope, false);
+  });
+
+  it('rejects policy target entries that are not closed forms', () => {
+    for (const entry of [
+      '/etc/passwd',
+      '/tmp/../etc/passwd',
+      '~other/.ssh/config',
+      '~/notes',
+      'a/../b',
+      'C:\\Windows\\system.ini',
+      'src\\approved',
+      '[outside-workspace]',
+    ]) {
+      assert.throws(
+        () => createLocalReviewProvider({ ...POLICY, allowedTargets: [entry] }),
+        `allowedTargets ${entry}`,
+      );
+      assert.throws(
+        () => createLocalReviewProvider({ ...POLICY, deniedTargets: [entry] }),
+        `deniedTargets ${entry}`,
+      );
+    }
   });
 });

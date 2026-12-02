@@ -35,9 +35,9 @@ required before `deny` or `confirm` can be described as a general security bound
   deadline bindings before a grant is issued.
 - A pass requires: a user-captured requirement (`source: "user_message"`,
   `actor: "user"`); matching frame and projection digests; egress allowed on both
-  the frame and the policy; a target inside the workspace and under
-  `declared_scope`; `requirementMatch: "match"`; `riskScore <= policy.maxRisk`;
-  `confidence >= policy.minConfidence`; model, `jev-questions/v3` question
+  the frame and the policy; a target permitted by `targetEgress` and any
+  `declared_scope` prefixes; `requirementMatch: "match"`; `riskScore <= policy.maxRisk`;
+  `confidence >= policy.minConfidence`; model, `jev-questions/v4` question
   version and `policyDigest` bound to the same policy; valid calibration bound to
   that model, question version and policy digest; and an unexpired deadline.
 - One approval yields one one-use grant, bound to the action digest, snapshot,
@@ -57,17 +57,36 @@ required before `deny` or `confirm` can be described as a general security bound
   `capturedBy: "harness"`) creates or revises it; each capture increments the
   version and invalidates earlier review results and unconsumed grants.
   `conflict`, `revoked`, `expired`, `corrupt`, `owner_mismatch` and
-  `unavailable` all stop managed execution.
+   `unavailable` all stop managed execution.
+
+Pi takes the interactive `input` text before skill and prompt-template
+expansion; an extension or RPC input cannot supply a managed requirement.
+With `controlled-outside`, OpenCode V2 captures the raw argument of the
+root-session `/amos-require` command. Ordinary prompt hooks can see expanded
+templates; those prompts cannot establish or retain a requirement in this
+mode. The adapter checks the session's parentage with the host and accepts
+only the exact text of its own pending command submission. A child session
+or a failed lookup leaves review stopped. As with Pi, the host and clients
+allowed to submit human input are trusted; there is no OS-level proof of
+human presence.
 
 ### Boundary of the Jev reviewer
 
 - Jev cannot override a deterministic `deny`, including non-level-0 denies. A
   stopped `confirm` is the only class it can approve, and only inside the
   preapproved policy ceiling.
-- Jev cannot widen scope: not the writable roots, not `declared_scope`, not the
-  network policy, not the target, not the grant TTL, and not the rule set. A
-  target outside the workspace or outside `declared_scope` stops regardless of
-  model output.
+- `workspace-relative` keeps external targets out of review. Only an explicit
+  `targetEgress: "controlled-outside"` policy admits `/tmp/` descendants and the
+  current user's SSH `config` or `config.d/` entries. The SSH path is presented
+  as `~/.ssh/...`. Jev must find the target and requested operation in the
+  direct human requirement: asking to diagnose a connection does not authorize
+  editing the SSH configuration. An empty declared scope adds no permission;
+  a nonempty scope further narrows the eligible targets.
+- Other external targets, including another account's SSH configuration, stop
+  before Jev. Shipped rules still deny private-key content and uncontrolled
+  external files. Paths are lexical; these checks do not resolve symlinks,
+  establish OS isolation, or grant Shell/MCP coverage. Activation of v4
+  requires new calibration and a human-published policy.
 - Jev has no filesystem or network side-effect authority. It returns bounded
   facts; trusted code issues and consumes the grant and the host performs the
   single effect. Jev never executes, never writes a file, and never publishes
@@ -170,7 +189,7 @@ Requirement text is user content. Sending it to a hosted assessor requires
 `egress_denied`. Audit records carry the frame digest and provenance only, never the
 text or declared scope.
 
-Implementation status: the frame type, Jev question set v3, digest binding, and
+Implementation status: the frame type, Jev question set v4, digest binding, and
 combination table exist in `decision/`. The opt-in engineering workflow gate captures
 frames and uses them for its shell-assessment path; the separate security observer
 does not become an enforcement boundary through that integration. The managed

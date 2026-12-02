@@ -144,6 +144,13 @@ test('loads real rules, expands the session workspace, hashes raw YAML plus work
   assert.ok(outsideGlob);
   assert.deepEqual((outsideGlob.args as Record<string, unknown>).patterns, [
     `${WORKSPACE}/**`,
+    '/tmp/**/*',
+    '/home/*/.ssh/config',
+    '/home/*/.ssh/config.d/**/*',
+    '/Users/*/.ssh/config',
+    '/Users/*/.ssh/config.d/**/*',
+    '/root/.ssh/config',
+    '/root/.ssh/config.d/**/*',
   ]);
 
   assertDeepFrozen(snapshot);

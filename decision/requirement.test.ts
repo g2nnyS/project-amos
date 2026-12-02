@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { homedir } from 'node:os';
+import { posix } from 'node:path';
 import test from 'node:test';
 
 import {
@@ -7,6 +9,7 @@ import {
   MAX_REQUIREMENT_TEXT_CHARACTERS,
   createRequirementFrame,
   isRequirementFrame,
+  redactHomePath,
   requirementAuditProjection,
   requirementEgressProjection,
   requirementFrameDigest,
@@ -141,6 +144,63 @@ test('the egress projection carries the text and its binding digest', () => {
   assert.equal(projection.text, BASE.text);
   assert.deepEqual(projection.declared_scope, ['tests']);
   assert.equal(projection.frame_digest, requirementFrameDigest(frame));
+});
+
+test('the canonical egress projection replaces only the process home prefix with ~', () => {
+  const home = homedir();
+  const sshConfig = posix.join(home, '.ssh', 'config');
+  const otherHome = posix.join(posix.dirname(home), 'amos-other-account');
+  const otherSshConfig = posix.join(otherHome, '.ssh', 'config');
+  const frame = createRequirementFrame({
+    ...BASE,
+    egress: 'allowed',
+    text: `检查 ${sshConfig}，并参考 ${otherSshConfig}。`,
+    declared_scope: [posix.join(home, '.ssh'), `${home}2`, otherHome],
+  });
+
+  const projection = requirementEgressProjection(frame);
+
+  assert.equal(
+    projection.text,
+    `检查 ~/.ssh/config，并参考 ${otherSshConfig}。`,
+  );
+  assert.deepEqual(projection.declared_scope, [
+    '~/.ssh',
+    `${home}2`,
+    otherHome,
+  ]);
+  // The digest still covers the original, unredacted frame.
+  assert.equal(projection.frame_digest, requirementFrameDigest(frame));
+  assert.equal(projection.text.includes(sshConfig), false);
+});
+
+test('home redaction tolerates adjacent prose while preserving other homes', () => {
+  assert.equal(redactHomePath('/home/alice', '/home/alice'), '~');
+  assert.equal(redactHomePath('/home/alice/', '/home/alice'), '~/');
+  assert.equal(redactHomePath('/home/alice/file', '/home/alice'), '~/file');
+  // Redaction still applies when the home path follows adjacent ASCII prose.
+  assert.equal(
+    redactHomePath('prefix/home/alice/file', '/home/alice'),
+    'prefix~/file',
+  );
+  assert.equal(
+    redactHomePath('/srv/home/alice/file', '/home/alice'),
+    '/srv~/file',
+  );
+  // Longer names and other accounts are not aliased to this home.
+  assert.equal(
+    redactHomePath('/home/alice2/file', '/home/alice'),
+    '/home/alice2/file',
+  );
+  assert.equal(
+    redactHomePath('/home/alice-other/file', '/home/alice'),
+    '/home/alice-other/file',
+  );
+  assert.equal(
+    redactHomePath('/home/bob/.ssh/config', '/home/alice'),
+    '/home/bob/.ssh/config',
+  );
+  assert.equal(redactHomePath('/anything', '/'), '/anything');
 });
 
 test('rejects malformed frames', () => {

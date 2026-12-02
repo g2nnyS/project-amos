@@ -7,15 +7,23 @@
  * absolute paths outside the workspace. Building the projection validates every
  * field and refuses to truncate: an oversized request is rejected so a caller
  * cannot smuggle extra data past the size bound.
+ *
+ * Under an explicit `controlled-outside` policy the projection may also name a
+ * canonical `/tmp` descendant, or the current account's SSH `config` or
+ * `config.d` entry presented as `~/.ssh/...`. Every other external path stays
+ * the `[outside-workspace]` placeholder; paths are lexical and never resolved.
  */
 
+import { homedir } from 'node:os';
 import { posix } from 'node:path';
 
 import {
   isRequirementFrame,
+  requirementEgressProjection,
   requirementFrameDigest,
   type RequirementFrame,
 } from '../decision/requirement.ts';
+import { isTargetEgress, type TargetEgress } from './calibration.ts';
 import { ReviewError } from './errors.ts';
 
 export const REVIEW_REQUEST_FORMAT = 'amos-review-request';
@@ -49,7 +57,7 @@ export interface ReviewProjectionInput {
   readonly deadline: number;
   readonly requirement: import('../decision/requirement.ts').RequirementFrame | null;
   readonly requirementEgress: 'allowed' | 'denied';
-  readonly targetEgress: 'workspace-relative' | 'denied';
+  readonly targetEgress: TargetEgress;
   readonly questionVersion: string;
   readonly policyDigest: string;
   readonly attemptContext?: RetryContext;
@@ -61,7 +69,11 @@ export interface ReviewProjection {
   readonly attemptId: string;
   readonly tool: string;
   readonly operation: string;
-  /** Workspace-relative POSIX path, or the literal '[outside-workspace]'. */
+  /**
+   * Workspace-relative POSIX path, `.` for the workspace root, the literal
+   * `[outside-workspace]`, or a controlled-target presentation
+   * (`/tmp/...` or `~/.ssh/...`).
+   */
   readonly target: string | null;
   readonly requestDigest: string;
   readonly matchedRuleIds: readonly string[];
@@ -73,7 +85,7 @@ export interface ReviewProjection {
   readonly requestedBytes: number;
   readonly deadline: number;
   readonly requirementDigest: string | null;
-  /** Only present when BOTH the frame egress and policy egress are allowed. */
+  /** Only when BOTH egress gates allow; current-home redacted at creation. */
   readonly requirementText?: string;
   readonly questionVersion: string;
   readonly policyDigest: string;
@@ -108,7 +120,13 @@ const VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}$/;
 const DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/;
 const MAX_PATH_CHARACTERS = 4_096;
 const MAX_RULE_IDS = 128;
+const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001f\u007f-\u009f]/;
+const WINDOWS_DRIVE_PATTERN = /^[A-Za-z]:/;
+
 export const OUTSIDE_WORKSPACE = '[outside-workspace]';
+const SSH_PRESENTATION = '~/.ssh';
+const SSH_CONFIG_PRESENTATION = '~/.ssh/config';
+const SSH_CONFIG_DIR_PRESENTATION = '~/.ssh/config.d';
 
 /**
  * Build a validated, frozen review projection.
@@ -145,7 +163,7 @@ export function buildReviewProjection(input: unknown): ReviewProjection {
   const target =
     targetEgress === 'denied'
       ? null
-      : projectTarget(workspace, action.target);
+      : projectTarget(workspace, action.target, targetEgress === 'controlled-outside');
 
   const includeRequirementText =
     requirement !== null &&
@@ -170,7 +188,9 @@ export function buildReviewProjection(input: unknown): ReviewProjection {
     requestedBytes,
     deadline,
     requirementDigest,
-    ...(includeRequirementText ? { requirementText: requirement.text } : {}),
+    ...(includeRequirementText
+      ? { requirementText: requirementEgressProjection(requirement).text }
+      : {}),
     questionVersion,
     policyDigest,
     ...(hasRetry ? { attemptContext: readRetryContext(record.attemptContext) } : {}),
@@ -287,7 +307,11 @@ function readBoundedText(
   max: number,
   allowEmpty = false,
 ): string {
-  if (typeof value !== 'string' || value.includes('\0') || value.length > max) {
+  if (
+    typeof value !== 'string' ||
+    CONTROL_CHARACTER_PATTERN.test(value) ||
+    value.length > max
+  ) {
     throw new ReviewError('invalid_input');
   }
   if (!allowEmpty && value.trim().length === 0) {
@@ -340,10 +364,8 @@ function readRequirementEgress(value: unknown): 'allowed' | 'denied' {
   return value;
 }
 
-function readTargetEgress(
-  value: unknown,
-): 'workspace-relative' | 'denied' {
-  if (value !== 'workspace-relative' && value !== 'denied') {
+function readTargetEgress(value: unknown): TargetEgress {
+  if (!isTargetEgress(value)) {
     throw new ReviewError('invalid_input');
   }
   return value;
@@ -362,45 +384,278 @@ function readRequirement(value: unknown): RequirementFrame | null {
 /**
  * Lexical projection only. This is not a symlink-, bind-mount-, or TOCTOU-safe
  * object identity; callers must not treat it as one.
+ *
+ * Backslashes, control characters, drive/UNC prefixes, and `~`-leading
+ * relative spellings are ambiguous (Windows or shell home expansion) and become
+ * the placeholder rather than being guessed at.
  */
-function projectTarget(workspace: string, target: string): string {
-  const absolute = isAbsoluteLexically(target)
-    ? posix.normalize(target)
-    : null;
+function projectTarget(
+  workspace: string,
+  target: string,
+  allowControlled: boolean,
+): string {
+  if (hasInvalidPathText(target) || readsAsHomeExpansion(target)) {
+    return OUTSIDE_WORKSPACE;
+  }
+
+  const absolute = posix.isAbsolute(target) ? posix.normalize(target) : null;
 
   if (absolute !== null) {
     if (absolute === workspace) {
       return '.';
     }
     const prefix = workspace === '/' ? '/' : `${workspace}/`;
-    if (!absolute.startsWith(prefix)) {
+    if (absolute.startsWith(prefix)) {
+      const relative = absolute.slice(prefix.length);
+      if (relative.length === 0) {
+        return '.';
+      }
+      return hasInvalidPathText(relative) || readsAsHomeExpansion(relative)
+        ? OUTSIDE_WORKSPACE
+        : relative;
+    }
+    if (!allowControlled) {
       return OUTSIDE_WORKSPACE;
     }
-    const relative = absolute.slice(prefix.length);
-    return relative.length === 0 ? '.' : relative;
+    return controlledPresentation(absolute) ?? OUTSIDE_WORKSPACE;
   }
 
   const normalized = posix.normalize(target);
-  if (normalized === '..' || normalized.startsWith('../')) {
-    return OUTSIDE_WORKSPACE;
-  }
-  if (normalized === '.') {
-    return '.';
-  }
-  if (posix.isAbsolute(normalized)) {
-    // Defensive: normalization must never turn a relative target absolute.
+  if (
+    normalized === '..' ||
+    normalized.startsWith('../') ||
+    posix.isAbsolute(normalized) ||
+    hasInvalidPathText(normalized) ||
+    readsAsHomeExpansion(normalized)
+  ) {
     return OUTSIDE_WORKSPACE;
   }
   return normalized;
 }
 
-function isAbsoluteLexically(value: string): boolean {
-  // Windows drive and UNC spellings are treated as outside-workspace rather
-  // than emitted; the projection never carries an absolute path.
-  if (/^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\')) {
+function hasInvalidPathText(value: string): boolean {
+  return (
+    CONTROL_CHARACTER_PATTERN.test(value) ||
+    value.includes('\\') ||
+    WINDOWS_DRIVE_PATTERN.test(value) ||
+    value.startsWith('//') ||
+    value.includes(OUTSIDE_WORKSPACE)
+  );
+}
+
+function readsAsHomeExpansion(value: string): boolean {
+  return (value.split('/')[0] ?? '').startsWith('~');
+}
+
+/**
+ * Presentation for an admitted external target.
+ *
+ * The SSH alias is checked first so a home directory that itself lives under
+ * `/tmp` keeps its `~/.ssh/...` alias instead of a `/tmp/...` spelling.
+ */
+function controlledPresentation(absolute: string): string | null {
+  const home = currentHome();
+  if (home !== null && (absolute === home || absolute.startsWith(`${home}/`))) {
+    const ssh = classifySshAbsolute(absolute, home);
+    return ssh !== null && sshCanonical(ssh.path) !== null ? ssh.path : null;
+  }
+  return tmpChild(absolute);
+}
+
+/** Canonical `/tmp` descendant, or null for `/tmp` itself and anything else. */
+function tmpChild(absolute: string): string | null {
+  if (!absolute.startsWith('/tmp/')) {
+    return null;
+  }
+  return isCanonicalRelative(absolute.slice(5)) ? absolute : null;
+}
+
+/** Relative path with no empty, `.` or `..` segment. */
+function isCanonicalRelative(value: string): boolean {
+  if (value.length === 0) {
+    return false;
+  }
+  for (const part of value.split('/')) {
+    if (part.length === 0 || part === '.' || part === '..') {
+      return false;
+    }
+  }
+  return true;
+}
+
+function currentHome(): string | null {
+  let home: string;
+  try {
+    home = posix.normalize(homedir());
+  } catch {
+    return null;
+  }
+  if (!posix.isAbsolute(home) || home === '/') {
+    return null;
+  }
+  return home.replace(/\/+$/, '');
+}
+
+/** Canonical target class; `tmp` and `ssh` are the controlled classes. */
+type TargetKind = 'workspace' | 'tmp' | 'ssh';
+
+export interface ClassifiedTarget {
+  readonly kind: TargetKind;
+  /** Canonical string for the kind: workspace-relative, `/tmp/...`, `~/.ssh/...`. */
+  readonly path: string;
+}
+
+/**
+ * Strict form of a projected target.
+ *
+ * Returns null for the `[outside-workspace]` placeholder and for any spelling
+ * outside the closed forms, so callers fail closed.
+ */
+export function classifyProjectedTarget(
+  target: string,
+): ClassifiedTarget | null {
+  if (
+    typeof target !== 'string' ||
+    target.length === 0 ||
+    target.length > MAX_PATH_CHARACTERS ||
+    hasInvalidPathText(target)
+  ) {
+    return null;
+  }
+  if (target === OUTSIDE_WORKSPACE) {
+    return null;
+  }
+  if (target === '.') {
+    return { kind: 'workspace', path: '.' };
+  }
+  if (target.startsWith('/')) {
+    return tmpChild(target) === null ? null : { kind: 'tmp', path: target };
+  }
+  if (target.startsWith('~')) {
+    return sshCanonical(target) === null ? null : { kind: 'ssh', path: target };
+  }
+  return isCanonicalRelative(target)
+    ? { kind: 'workspace', path: target }
+    : null;
+}
+
+/**
+ * Form of a declared-scope item or policy target. Scope items may name a
+ * directory (`/tmp`, `~/.ssh`, `~/.ssh/config.d`, `.`) that prefixes entries
+ * beneath it. One plain `./` prefix is normalized; anything non-canonical or
+ * ambiguous returns null and can never authorize anything.
+ */
+export function classifyScopeItem(raw: string): ClassifiedTarget | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  let value = raw.trim();
+  if (
+    value.length === 0 ||
+    value.length > MAX_PATH_CHARACTERS ||
+    hasInvalidPathText(value) ||
+    value === OUTSIDE_WORKSPACE
+  ) {
+    return null;
+  }
+  const dotted = value.startsWith('./');
+  if (dotted) {
+    value = value.slice(2);
+  }
+  if (value.length > 1) {
+    value = value.replace(/\/+$/, '');
+  }
+  if (value.length === 0) {
+    return null;
+  }
+  if (value === '.') {
+    return { kind: 'workspace', path: '.' };
+  }
+  if (dotted && (value.startsWith('./') || value.startsWith('~') || value.startsWith('/'))) {
+    return null;
+  }
+  if (value.startsWith('~')) {
+    const home = currentHome();
+    if (home === null || !value.startsWith('~/')) {
+      return null;
+    }
+    const relative = value.slice(2);
+    return isCanonicalRelative(relative) ? classifySshAbsolute(`${home}/${relative}`) : null;
+  }
+  if (value.startsWith('/')) {
+    if (!isCanonicalRelative(value.slice(1))) return null;
+    return classifySshAbsolute(value) ?? tmpScope(value);
+  }
+  return isCanonicalRelative(value)
+    ? { kind: 'workspace', path: value }
+    : null;
+}
+
+/** True when `target` is `prefix` or lies beneath it at a path delimiter. */
+export function targetWithinPrefix(
+  target: ClassifiedTarget,
+  prefix: ClassifiedTarget,
+): boolean {
+  if (target.kind !== prefix.kind) {
+    return false;
+  }
+  if (prefix.path === '.') {
+    return target.path === '.';
+  }
+  if (target.path === prefix.path) {
     return true;
   }
-  return posix.isAbsolute(value);
+  const base = prefix.path.endsWith('/') ? prefix.path : `${prefix.path}/`;
+  return target.path.startsWith(base);
+}
+
+/** True when the classified target is a controlled external target. */
+export function isControlledTarget(target: ClassifiedTarget): boolean {
+  return target.kind !== 'workspace';
+}
+
+function sshCanonical(presentation: string): string | null {
+  if (presentation === SSH_CONFIG_PRESENTATION) {
+    return presentation;
+  }
+  const prefix = `${SSH_CONFIG_DIR_PRESENTATION}/`;
+  if (!presentation.startsWith(prefix)) {
+    return null;
+  }
+  return isCanonicalRelative(presentation.slice(prefix.length))
+    ? presentation
+    : null;
+}
+
+function tmpScope(absolute: string): ClassifiedTarget | null {
+  if (absolute === '/tmp') {
+    return { kind: 'tmp', path: '/tmp' };
+  }
+  return tmpChild(absolute) === null ? null : { kind: 'tmp', path: absolute };
+}
+
+function classifySshAbsolute(absolute: string, home = currentHome()): ClassifiedTarget | null {
+  if (home === null) {
+    return null;
+  }
+  const sshDir = `${home}/.ssh`;
+  if (absolute === sshDir) {
+    return { kind: 'ssh', path: SSH_PRESENTATION };
+  }
+  if (absolute === `${sshDir}/config`) {
+    return { kind: 'ssh', path: SSH_CONFIG_PRESENTATION };
+  }
+  if (absolute === `${sshDir}/config.d`) {
+    return { kind: 'ssh', path: SSH_CONFIG_DIR_PRESENTATION };
+  }
+  const entryPrefix = `${sshDir}/config.d/`;
+  if (absolute.startsWith(entryPrefix)) {
+    const rest = absolute.slice(entryPrefix.length);
+    if (isCanonicalRelative(rest)) {
+      return { kind: 'ssh', path: `${SSH_CONFIG_DIR_PRESENTATION}/${rest}` };
+    }
+  }
+  return null;
 }
 
 const PROJECTION_FIELDS = [
@@ -428,12 +683,22 @@ const PROJECTION_FIELDS = [
  * Strict structural check for a projection crossing a trust boundary.
  *
  * Rejecting unknown fields keeps content, commands, and other payloads from
- * being smuggled through a caller-supplied object, and rejecting absolute
- * targets keeps outside paths off the wire.
+ * being smuggled through a caller-supplied object, and the target check admits
+ * only the closed set of projected forms: workspace-relative, `.`, the
+ * `[outside-workspace]` placeholder, or a canonical controlled presentation.
+ * Hostile getters, unknown fields, and oversized bodies fail closed.
  */
 export function isReviewProjection(
   value: unknown,
 ): value is ReviewProjection {
+  try {
+    return readProjectionShape(value);
+  } catch {
+    return false;
+  }
+}
+
+function readProjectionShape(value: unknown): value is ReviewProjection {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
   }
@@ -523,23 +788,24 @@ export function isReviewProjection(
       return false;
     }
   }
-  if (record.target !== null) {
-    if (
-      typeof record.target !== 'string' ||
-      record.target.length === 0 ||
-      record.target.length > MAX_PATH_CHARACTERS ||
-      record.target.includes('\0')
-    ) {
-      return false;
-    }
-    if (
-      record.target !== OUTSIDE_WORKSPACE &&
-      record.target !== '.' &&
-      (record.target.startsWith('../') ||
-        isAbsoluteLexically(record.target))
-    ) {
-      return false;
-    }
+  if (record.target !== null && !isProjectedTargetValue(record.target)) {
+    return false;
   }
-  return true;
+  return Buffer.byteLength(JSON.stringify(record), 'utf8') <=
+    MAX_REVIEW_REQUEST_BYTES;
+}
+
+/** Closed set of target spellings the projection may carry. */
+function isProjectedTargetValue(value: unknown): boolean {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > MAX_PATH_CHARACTERS
+  ) {
+    return false;
+  }
+  if (value === OUTSIDE_WORKSPACE) {
+    return true;
+  }
+  return classifyProjectedTarget(value) !== null;
 }

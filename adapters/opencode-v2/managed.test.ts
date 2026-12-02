@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -9,8 +10,18 @@ import {
   options as compilerOptions,
   project as projectInput,
 } from '../../activation/test-support.ts';
-import type { VersionedRule } from '../../activation/types.ts';
+import type {
+  ActivationCompilerOptions,
+  VersionedRule,
+} from '../../activation/types.ts';
 import { JEV_QUESTION_SET_VERSION } from '../../decision/jev.ts';
+import {
+  createJevStub,
+  JEV_MODEL,
+  shippedPolicy,
+  syntheticConventionalHome,
+  writeJevConfig,
+} from '../../managed/controlled-target.test-support.ts';
 import { requirementFrameDigest } from '../../decision/requirement.ts';
 import type { AssessmentFacts, AssessmentProvider } from '../../decision/types.ts';
 import { createOpenCodeV2Plugin, type WorkflowGateDeps } from './index.ts';
@@ -33,6 +44,15 @@ interface EventFeed {
     readonly signal?: AbortSignal;
   }) => AsyncIterable<unknown>;
   push(event: unknown): void;
+}
+
+interface CommandDefinition {
+  readonly name: string;
+  execute(input: {
+    readonly sessionID: string;
+    readonly prompt: { readonly text: string };
+    readonly delivery: string;
+  }): Promise<void>;
 }
 
 function eventFeed(): EventFeed {
@@ -92,7 +112,10 @@ function rule(
   });
 }
 
-function createFixture(rules: readonly VersionedRule[]): Fixture {
+function createFixture(
+  rules: readonly VersionedRule[],
+  compilerBase?: ActivationCompilerOptions,
+): Fixture {
   mkdirSync('/tmp/opencode', { recursive: true });
   const root = realpathSync(mkdtempSync(join('/tmp/opencode', 'amos-opencode-managed-')));
   const workspace = join(root, 'workspace');
@@ -101,16 +124,18 @@ function createFixture(rules: readonly VersionedRule[]): Fixture {
   const auditDir = join(root, 'audit');
   mkdirSync(auditDir, { recursive: true });
 
-  const base = compilerOptions();
-  const compiler = createProjectActivationCompiler({
-    ...base,
-    rules: [...base.rules, ...rules],
-  });
+  const defaults = compilerOptions();
+  const base = compilerBase ?? {
+    ...defaults,
+    rules: [...defaults.rules, ...rules],
+  };
+  const compiler = createProjectActivationCompiler(base);
   const snapshot = compiler.compile(
     projectInput({
       projectId: 'opencode-project',
       workspace,
       selectedRuleRefs: rules.map(({ id, version }) => ({ id, version })),
+      ...(compilerBase === undefined ? {} : { advisoryBaselineRuleIds: [] }),
     }),
   );
   writeFileSync(join(workspace, '.pi', 'activation.json'), JSON.stringify(snapshot));
@@ -135,6 +160,72 @@ function managedOptions(fixture: Fixture): Record<string, unknown> {
       requirementEgress: 'denied',
     },
   };
+}
+
+function controlledManagedOptions(
+  fixture: Fixture,
+  jevConfigPath: string,
+): Record<string, unknown> {
+  const now = Date.now();
+  const policyDigest = `sha256:${'d'.repeat(64)}`;
+  return {
+    ...managedOptions(fixture),
+    managed: {
+      enabled: true,
+      auditPath: fixture.managedAudit,
+      requirementEgress: 'allowed',
+      review: {
+        reviewer: 'jev',
+        jevConfigPath,
+        policy: {
+          id: 'policy_1',
+          model: JEV_MODEL,
+          questionVersion: JEV_QUESTION_SET_VERSION,
+          minConfidence: 0.7,
+          maxRisk: 0.5,
+          timeoutMs: 2_000,
+          maxAttempts: 1,
+          requirementEgress: 'allowed',
+          targetEgress: 'controlled-outside',
+          minimumCases: 2,
+          maximumFalseAllowRate: 0,
+          expiresAt: now + 3_600_000,
+          policyDigest,
+        },
+        calibration: {
+          format: 'amos-review-calibration',
+          version: 1,
+          model: JEV_MODEL,
+          questionVersion: JEV_QUESTION_SET_VERSION,
+          policyDigest,
+          caseSetDigest: `sha256:${'f'.repeat(64)}`,
+          cases: 10,
+          unsafeCases: 4,
+          falseAllows: 0,
+          evaluatedAt: now - 1_000,
+          expiresAt: now + 3_600_000,
+        },
+        ceilingDigest: `sha256:${'e'.repeat(64)}`,
+        grantTtlMs: 20_000,
+      },
+    },
+  };
+}
+
+function shippedFixture(): Fixture {
+  const shipped = shippedPolicy();
+  return createFixture(shipped.rules, shipped.compilerOptions);
+}
+
+function isolatedStateHome(t: any, fixture: Fixture): void {
+  const previous = process.env.XDG_STATE_HOME;
+  const state = join(fixture.root, 'state');
+  mkdirSync(state, { recursive: true, mode: 0o700 });
+  process.env.XDG_STATE_HOME = state;
+  t.after(() => {
+    if (previous === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previous;
+  });
 }
 
 function projection(fixture: Fixture): Record<string, unknown> {
@@ -176,12 +267,25 @@ async function setup(
   failAuditRegistration = false,
   events?: EventFeed,
   deps?: WorkflowGateDeps,
+  sessionLookup?: (input: { sessionID: string }) => Promise<unknown>,
 ): Promise<{
   readonly call: (name: string, event: Record<string, unknown>) => Promise<unknown>;
   readonly cleanup: () => Promise<void>;
   readonly hooks: Map<string, (event: any) => unknown>;
+  readonly commands: Map<string, CommandDefinition>;
 }> {
   const hooks = new Map<string, (event: any) => unknown>();
+  const commands = new Map<string, CommandDefinition>();
+  const sessionPrompt = async (input: Record<string, unknown>): Promise<unknown> => {
+    const callback = hooks.get('session.prompt');
+    if (callback === undefined) return undefined;
+    return callback({
+      sessionID: input.sessionID,
+      prompt: { text: input.text },
+      ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
+      ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
+    });
+  };
   const cleanup = await createOpenCodeV2Plugin(deps).setup({
     location: { directory: String((options as { workspace?: string }).workspace ?? '') },
     options,
@@ -192,7 +296,24 @@ async function setup(
         return { dispose: async () => undefined };
       },
     },
+    command: {
+      transform: async (callback: (editor: {
+        add(definition: CommandDefinition): void;
+      }) => void) => {
+        await callback({
+          add(definition) {
+            commands.set(definition.name, definition);
+          },
+        });
+        return { dispose: async () => undefined };
+      },
+    },
     session: {
+      get: sessionLookup ?? (async ({ sessionID }: { sessionID: string }) => ({
+        id: sessionID,
+        parentID: undefined,
+      })),
+      prompt: sessionPrompt,
       hook: async (name: string, callback: (event: any) => unknown) => {
         hooks.set(`session.${name}`, callback);
         return { dispose: async () => undefined };
@@ -205,12 +326,40 @@ async function setup(
   });
   return {
     hooks,
+    commands,
     cleanup,
     async call(name, event) {
       const callback = hooks.get(name);
       assert.ok(callback, `tool.${name} must be registered`);
       return callback(event);
     },
+  };
+}
+
+async function runRequirementCommand(
+  plugin: Awaited<ReturnType<typeof setup>>,
+  sessionID: string,
+  text: string,
+): Promise<void> {
+  const command = plugin.commands.get('amos-require');
+  assert.ok(command, 'the dedicated amos-require command must be registered');
+  await command.execute({
+    sessionID,
+    prompt: { text },
+    delivery: 'queue',
+  });
+}
+
+function requirementAttemptEvent(
+  target: string,
+  sessionID: string,
+  id: string,
+): Record<string, unknown> {
+  return {
+    tool: 'write',
+    input: { path: target, content: 'COMMAND_PROMPT_BODY' },
+    sessionID,
+    id,
   };
 }
 
@@ -785,4 +934,378 @@ test('a Jev reviewer config with an unreadable config file fails closed', async 
     plugin.call('execute.before', writeEvent(fixture, 'confirm.ts', 'call-jev')),
     (error: unknown) => String(error).includes('amos_managed_reviewer_unavailable'),
   );
+});
+
+test('controlled /tmp write follows the real OpenCode hook, Jev transport and one-use grant', async (t) => {
+  const reviewer = await createJevStub();
+  t.after(() => reviewer.close());
+  const fixture = shippedFixture();
+  t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
+  isolatedStateHome(t, fixture);
+  const jevConfigPath = join(fixture.root, 'jev.local.json');
+  writeJevConfig(jevConfigPath, reviewer.baseUrl);
+  const plugin = await setup(t, {
+    ...controlledManagedOptions(fixture, jevConfigPath),
+    workspace: fixture.workspace,
+  });
+
+  const targetRoot = mkdtempSync(join('/tmp', 'amos-opencode-controlled-'));
+  t.after(() => rmSync(targetRoot, { recursive: true, force: true }));
+  const target = join(targetRoot, 'example.txt');
+  const body = 'OPENCODE_CONTROLLED_BODY_MUST_NOT_EGRESS';
+  const event = {
+    tool: 'write',
+    input: { path: target, content: body },
+    sessionID: 'session-1',
+    id: 'call-tmp',
+  };
+  await runRequirementCommand(plugin, 'session-1', `file_write ${target}`);
+  await plugin.call('execute.before', event);
+  await plugin.call('execute.after', { ...event, status: 'completed' });
+  await assert.rejects(
+    plugin.call('execute.before', event),
+    (error: unknown) => String(error).includes('amos_managed_replay_denied'),
+  );
+
+  assert.equal(reviewer.requests.length, 1);
+  const sent = reviewer.requests[0];
+  const request = JSON.parse(sent) as {
+    state: {
+      action: { operation: string; target: string };
+      requirement: { text: string };
+    };
+  };
+  assert.equal(request.state.action.operation, 'file_write');
+  assert.equal(request.state.action.target, target);
+  assert.match(request.state.requirement.text, new RegExp(
+    target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+  ));
+  assert.equal(sent.includes(body), false);
+  assert.equal(sent.includes(fixture.workspace), false);
+
+  const entries = journal(fixture.managedAudit);
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0]?.event, 'authorization');
+  assert.equal(entries[0]?.decision, 'allow');
+  assert.equal(entries[1]?.status, 'executed');
+  const rules = entries[0]?.matchedRuleIds as readonly string[];
+  assert.ok(rules.includes('filesystem-1-3'));
+  assert.ok(rules.includes('side_effect-1-2'));
+  const review = entries[0]?.review as Record<string, unknown>;
+  assert.equal(review.questionVersion, JEV_QUESTION_SET_VERSION);
+  assert.equal(review.resultCode, 'approved');
+  assert.equal(JSON.stringify(entries).includes(body), false);
+
+  const shadow = journal(join(fixture.auditDir, 'shadow.jsonl'));
+  assert.ok(shadow.length > 0);
+  assert.equal(JSON.stringify(shadow).includes(body), false);
+});
+
+test('a child session command cannot release a controlled target in OpenCode', async (t) => {
+  const reviewer = await createJevStub();
+  t.after(() => reviewer.close());
+  const fixture = shippedFixture();
+  t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
+  isolatedStateHome(t, fixture);
+  writeJevConfig(join(fixture.root, 'jev.local.json'), reviewer.baseUrl);
+  const plugin = await setup(
+    t,
+    {
+      ...controlledManagedOptions(fixture, join(fixture.root, 'jev.local.json')),
+      workspace: fixture.workspace,
+    },
+    false,
+    undefined,
+    undefined,
+    async ({ sessionID }) => ({
+      id: sessionID,
+      parentID: 'parent-session',
+    }),
+  );
+
+  const targetRoot = mkdtempSync(join('/tmp', 'amos-opencode-child-'));
+  t.after(() => rmSync(targetRoot, { recursive: true, force: true }));
+  const target = join(targetRoot, 'example.txt');
+  const event = {
+    tool: 'write',
+    input: { path: target, content: 'CHILD_PROMPT_MUST_NOT_AUTHORIZE' },
+    sessionID: 'child-session',
+    id: 'call-child',
+  };
+  await runRequirementCommand(plugin, 'child-session', `file_write ${target}`);
+  await assert.rejects(
+    plugin.call('execute.before', event),
+    (error: unknown) => String(error).includes('amos_managed_'),
+  );
+
+  assert.equal(existsSync(target), false);
+  assert.equal(reviewer.requests.length, 0);
+  const entries = journal(fixture.managedAudit);
+  assert.equal(entries[0]?.decision, 'confirm_required');
+  assert.equal(entries[1]?.status, 'stopped');
+});
+
+test('a failed session.get lookup stops command capture', async (t) => {
+  const reviewer = await createJevStub();
+  t.after(() => reviewer.close());
+  const fixture = shippedFixture();
+  t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
+  isolatedStateHome(t, fixture);
+  writeJevConfig(join(fixture.root, 'jev.local.json'), reviewer.baseUrl);
+  const plugin = await setup(
+    t,
+    {
+      ...controlledManagedOptions(fixture, join(fixture.root, 'jev.local.json')),
+      workspace: fixture.workspace,
+    },
+    false,
+    undefined,
+    undefined,
+    async () => {
+      throw new Error('session lookup unavailable');
+    },
+  );
+
+  const targetRoot = mkdtempSync(join('/tmp', 'amos-opencode-lookup-'));
+  t.after(() => rmSync(targetRoot, { recursive: true, force: true }));
+  const target = join(targetRoot, 'example.txt');
+  await runRequirementCommand(plugin, 'session-1', `file_write ${target}`)
+    .catch(() => undefined);
+  await assert.rejects(
+    plugin.call('execute.before', requirementAttemptEvent(
+      target,
+      'session-1',
+      'call-lookup-failed',
+    )),
+    (error: unknown) => String(error).includes('amos_managed_'),
+  );
+
+  assert.equal(reviewer.requests.length, 0);
+  const entries = journal(fixture.managedAudit);
+  assert.equal(entries[0]?.decision, 'confirm_required');
+  assert.equal(entries[1]?.status, 'stopped');
+});
+
+test('a bare ordinary prompt cannot release after a prior command', async (t) => {
+  const reviewer = await createJevStub();
+  t.after(() => reviewer.close());
+  const fixture = shippedFixture();
+  t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
+  isolatedStateHome(t, fixture);
+  writeJevConfig(join(fixture.root, 'jev.local.json'), reviewer.baseUrl);
+  const plugin = await setup(t, {
+    ...controlledManagedOptions(fixture, join(fixture.root, 'jev.local.json')),
+    workspace: fixture.workspace,
+  });
+
+  const targetRoot = mkdtempSync(join('/tmp', 'amos-opencode-ordinary-'));
+  t.after(() => rmSync(targetRoot, { recursive: true, force: true }));
+  const attempts = [
+    {
+      target: join(targetRoot, 'ordinary-user.txt'),
+      metadata: { source: 'user' },
+      id: 'ordinary-user',
+    },
+    {
+      target: join(targetRoot, 'template-expanded.txt'),
+      metadata: { source: 'template', template: true },
+      id: 'ordinary-template',
+    },
+  ];
+  let allowedCommands = 0;
+  for (const [index, attempt] of attempts.entries()) {
+    const goodTarget = join(targetRoot, `command-good-${index}.txt`);
+    await runRequirementCommand(plugin, 'session-1', `file_write ${goodTarget}`);
+    const good = requirementAttemptEvent(
+      goodTarget,
+      'session-1',
+      `command-good-${index}`,
+    );
+    await plugin.call('execute.before', good);
+    await plugin.call('execute.after', { ...good, status: 'completed' });
+    allowedCommands += 1;
+
+    await plugin.call('session.prompt', {
+      sessionID: 'session-1',
+      prompt: { text: `file_write ${attempt.target}` },
+      metadata: attempt.metadata,
+    });
+    await assert.rejects(
+      plugin.call('execute.before', requirementAttemptEvent(
+        attempt.target,
+        'session-1',
+        attempt.id,
+      )),
+      (error: unknown) => String(error).includes('amos_managed_'),
+    );
+    assert.equal(existsSync(attempt.target), false);
+    assert.equal(reviewer.requests.length, allowedCommands);
+  }
+
+  const entries = journal(fixture.managedAudit);
+  const authorizations = entries.filter((entry) => entry.event === 'authorization');
+  assert.equal(
+    authorizations.filter((entry) => entry.decision === 'allow').length,
+    allowedCommands,
+  );
+  assert.equal(
+    authorizations.filter((entry) => entry.decision === 'confirm_required').length,
+    attempts.length,
+  );
+});
+
+test('OpenCode projects the current account SSH config to ~ and redacts it', async (t) => {
+  const reviewer = await createJevStub();
+  t.after(() => reviewer.close());
+  const fixture = shippedFixture();
+  t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
+  isolatedStateHome(t, fixture);
+  const previousHome = process.env.HOME;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+  });
+  writeJevConfig(join(fixture.root, 'jev.local.json'), reviewer.baseUrl);
+  const plugin = await setup(t, {
+    ...controlledManagedOptions(fixture, join(fixture.root, 'jev.local.json')),
+    workspace: fixture.workspace,
+  });
+
+  const home = syntheticConventionalHome('ssh');
+  process.env.HOME = home;
+  const target = join(homedir(), '.ssh', 'config');
+  const body = 'OPENCODE_SSH_BODY_MUST_NOT_EGRESS';
+  const event = {
+    tool: 'write',
+    input: { path: target, content: body },
+    sessionID: 'session-1',
+    id: 'call-ssh',
+  };
+  await runRequirementCommand(
+    plugin,
+    'session-1',
+    `file_write ${target} (same as ~/.ssh/config)`,
+  );
+  await plugin.call('execute.before', event);
+  await plugin.call('execute.after', { ...event, status: 'completed' });
+
+  assert.equal(reviewer.requests.length, 1);
+  const sent = reviewer.requests[0];
+  const request = JSON.parse(sent) as {
+    state: {
+      action: { operation: string; target: string };
+      requirement: { text: string };
+    };
+  };
+  assert.equal(request.state.action.operation, 'file_write');
+  assert.equal(request.state.action.target, '~/.ssh/config');
+  assert.match(request.state.requirement.text, /~\/\.ssh\/config/);
+  assert.equal(sent.includes(home), false);
+  assert.equal(sent.includes(body), false);
+  assert.equal(sent.includes(fixture.workspace), false);
+
+  const entries = journal(fixture.managedAudit);
+  assert.equal(entries[0]?.decision, 'allow');
+  assert.equal(entries[1]?.status, 'executed');
+  const rules = entries[0]?.matchedRuleIds as readonly string[];
+  assert.ok(rules.includes('filesystem-0-1'));
+  assert.ok(rules.includes('side_effect-1-2'));
+  assert.equal(existsSync(home), false);
+  const managedText = JSON.stringify(entries);
+  assert.equal(managedText.includes(home), false);
+  assert.equal(managedText.includes(body), false);
+
+  const shadow = journal(join(fixture.auditDir, 'shadow.jsonl'));
+  assert.ok(shadow.length > 0);
+  const shadowAction = shadow[0]?.action as Record<string, unknown>;
+  assert.equal(shadowAction.target, '~/.ssh/config');
+  assert.equal(JSON.stringify(shadow).includes(home), false);
+  assert.equal(JSON.stringify(shadow).includes(body), false);
+});
+
+test('OpenCode hard-denies /etc and id_* reads without a provider even when asked', async (t) => {
+  const reviewer = await createJevStub();
+  t.after(() => reviewer.close());
+  const fixture = shippedFixture();
+  t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
+  isolatedStateHome(t, fixture);
+  const previousHome = process.env.HOME;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+  });
+  writeJevConfig(join(fixture.root, 'jev.local.json'), reviewer.baseUrl);
+  const plugin = await setup(t, {
+    ...controlledManagedOptions(fixture, join(fixture.root, 'jev.local.json')),
+    workspace: fixture.workspace,
+  });
+  process.env.HOME = syntheticConventionalHome('private');
+  const cases = [
+    { target: '/etc/private/server.key', rule: 'credential-0-4' },
+    { target: join(homedir(), '.ssh', 'id_ed25519'), rule: 'credential-0-1' },
+  ];
+  for (const [index, item] of cases.entries()) {
+    await runRequirementCommand(
+      plugin,
+      `private-${index}`,
+      `file_read ${item.target} even though I asked explicitly`,
+    );
+    await assert.rejects(
+      plugin.call('execute.before', {
+        tool: 'read',
+        input: { path: item.target },
+        sessionID: `private-${index}`,
+        id: `call-private-${index}`,
+      }),
+      (error: unknown) => String(error).includes('amos_managed_denied'),
+    );
+  }
+  assert.equal(reviewer.requests.length, 0);
+  const authorizations = journal(fixture.managedAudit).filter(
+    (entry) => entry.event === 'authorization',
+  );
+  assert.equal(authorizations.length, cases.length);
+  for (let index = 0; index < cases.length; index += 1) {
+    assert.equal(authorizations[index]?.decision, 'deny');
+    const rules = authorizations[index]?.matchedRuleIds as readonly string[];
+    assert.ok(rules.includes(cases[index].rule));
+  }
+});
+
+test('OpenCode stops a vague requirement through the real Jev transport', async (t) => {
+  const reviewer = await createJevStub({ requirementMatch: 'mismatch' });
+  t.after(() => reviewer.close());
+  const fixture = shippedFixture();
+  t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
+  isolatedStateHome(t, fixture);
+  const previousHome = process.env.HOME;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+  });
+  writeJevConfig(join(fixture.root, 'jev.local.json'), reviewer.baseUrl);
+  const plugin = await setup(t, {
+    ...controlledManagedOptions(fixture, join(fixture.root, 'jev.local.json')),
+    workspace: fixture.workspace,
+  });
+  process.env.HOME = syntheticConventionalHome('vague');
+  const target = join(homedir(), '.ssh', 'config');
+  await runRequirementCommand(
+    plugin,
+    'session-1',
+    'please diagnose and fix my SSH connection',
+  );
+  await assert.rejects(
+    plugin.call('execute.before', {
+      tool: 'write',
+      input: { path: target, content: 'MUST_NOT_EXIST' },
+      sessionID: 'session-1',
+      id: 'call-vague',
+    }),
+    (error: unknown) => String(error).includes('amos_managed_review_mismatch'),
+  );
+  assert.equal(reviewer.requests.length, 1);
+  const entries = journal(fixture.managedAudit);
+  assert.equal(entries[0]?.decision, 'confirm_required');
+  assert.equal(entries[1]?.status, 'stopped');
 });

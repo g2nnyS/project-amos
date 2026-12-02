@@ -69,7 +69,7 @@ pi --provider kimi-coding --model kimi-for-coding-highspeed --approve
 
 若已设默认模型，可直接运行 `pi --approve`。`--approve` 用于信任项目级 `.pi/amos.json` 和 `.pi/extensions/`，不要为了日常使用再加 `--no-extensions`。
 
-建议依次体验：读取项目文件、创建一份使用笔记、运行 `git diff --check`、读取一个不存在的 `/tmp/amos-not-present.txt`。安全日志中读取可观察 `log`，写入可观察 `confirm`，白名单外读取可观察假设 `deny`。工程硬门未启用时 shell 只产生 `not_evaluated` 覆盖记录；启用后危险命令会被阻断或要求 UI 确认。不要使用真实私钥或生产文件。
+建议依次体验：读取项目文件、创建一份使用笔记、运行 `git diff --check`、读取一个不存在的 `/tmp/amos-not-present.txt`、读取 `/etc/hostname`。安全日志中工作区读取可观察 `log`，写入可观察 `confirm`，工作区外 `/tmp` 子路径读取可观察 `confirm`，`/etc` 等其余外部读取可观察假设 `deny`。工程硬门未启用时 shell 只产生 `not_evaluated` 覆盖记录；启用后危险命令会被阻断或要求 UI 确认。不要使用真实私钥或生产文件。
 
 ## 事件与归一化
 

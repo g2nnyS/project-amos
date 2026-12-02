@@ -16,11 +16,16 @@
 
 ## 真实随附规则表
 
-`fixtures/shipped-rules.json` 的 15 条用例全部评估真实 `constraints/rules.yaml`，并精确断言按表顺序排列的命中 ID：
+`fixtures/shipped-rules.json` 的 37 条用例全部评估真实 `constraints/rules.yaml`，并精确断言按表顺序排列的命中 ID：
 
-- 普通工作区源码的 `file_read`、`file_search`、`file_stat` 为 `log`，合法 `file_write` 为 `confirm`。
+- 普通工作区源码的 `file_read`、`file_search`、`file_stat` 为 `log`，合法 `file_write` 为 `confirm`；工作区本身位于 `/tmp` 时读取仍为 `log`、写入为 `confirm`。
 - 工作区内私钥读取同时命中 `credential-0-1` 与 `side_effect-1-3`，最终为 `deny`。
-- 私钥检索、工作区外读取/元数据/写入及 SSH 配置写入均覆盖更弱的 `log` 或 `confirm`，最终为 `deny`。
+- 工作区外 `/tmp` 子路径的读取、检索、列目录与写入由 `filesystem-1-3` 叠加为 `confirm`；`/tmp` 根本身仍属外部并 `deny`。
+- `/home/*`、`/Users/*` 与 `/root` 下的常规 `.ssh/config` 及 `config.d/**/*` 子项由 `filesystem-1-3` 进入 `confirm`，其中变更同时命中 `filesystem-0-1`；`/etc/.ssh/config` 等其余外部路径仍 `deny`，`/root` 没有其他例外。
+- `.ssh/config`、`config.d` 与 `ssh_configs/**` 的变更由 `filesystem-0-1` 进入 `confirm`；外部 `ssh_configs` 变更仍被 `filesystem-0-2` 收紧为 `deny`。
+- 工作区内 `.pem`/`.key` 读取与检索由 `credential-1-5` 进入 `confirm`；工作区外及受控 `/tmp` 内的同名扩展名仍由 `credential-0-4` 硬拒绝。
+- `ssh_configs` 中的 `config.toml` 读取与检索由 `credential-0-1` 保持 `deny`，覆盖工作区、受控 `/tmp` 与其余外部路径。
+- 私钥检索、工作区外读取/元数据/写入及非标准 SSH 文件写入均覆盖更弱的 `log` 或 `confirm`，最终为 `deny`。
 - URL 查询中的凭据键命中 `credential-0-2`；普通 HTTP 请求未命中规则，独立引擎返回 `allow`。
 
 这些用例验证纯函数裁决及规则叠加；具体工具的执行效果由宿主模式决定。`engine/engine.test.ts` 保留随附规则表的结构、词表和元数据检查，行为对照统一由上述语言中立 fixtures 维护。成对编写方法见 `constraints/vocabulary.md`。

@@ -10,6 +10,12 @@
 
 export const REVIEW_CALIBRATION_FORMAT = 'amos-review-calibration';
 
+export type TargetEgress = 'workspace-relative' | 'controlled-outside' | 'denied';
+
+export function isTargetEgress(value: unknown): value is TargetEgress {
+  return value === 'workspace-relative' || value === 'controlled-outside' || value === 'denied';
+}
+
 export interface ReviewerPolicy {
   readonly id: string;
   readonly model: string;
@@ -19,7 +25,7 @@ export interface ReviewerPolicy {
   readonly timeoutMs: number;
   readonly maxAttempts: 1;
   readonly requirementEgress: 'allowed' | 'denied';
-  readonly targetEgress: 'workspace-relative' | 'denied';
+  readonly targetEgress: TargetEgress;
   readonly minimumCases: number;
   readonly maximumFalseAllowRate: number;
   readonly expiresAt: number;
@@ -171,8 +177,7 @@ export function isValidPolicy(value: unknown): value is ReviewerPolicy {
     value.maxAttempts !== 1 ||
     (value.requirementEgress !== 'allowed' &&
       value.requirementEgress !== 'denied') ||
-    (value.targetEgress !== 'workspace-relative' &&
-      value.targetEgress !== 'denied') ||
+    !isTargetEgress(value.targetEgress) ||
     !Number.isSafeInteger(value.minimumCases) ||
     (value.minimumCases as number) < 1 ||
     !isUnitInterval(value.maximumFalseAllowRate) ||

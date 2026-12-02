@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { homedir } from 'node:os';
+import { posix } from 'node:path';
 import test from 'node:test';
 
 import {
@@ -199,7 +201,7 @@ test('sends the fixed versioned questions, model, action, and caller context', a
     questions: unknown;
   };
 
-  assert.equal(JEV_QUESTION_SET_VERSION, 'jev-questions/v3');
+  assert.equal(JEV_QUESTION_SET_VERSION, 'jev-questions/v4');
   assert.equal(body.model, 'jev-latest');
   assert.deepEqual(body.state, {
     action: ACTION,
@@ -218,6 +220,26 @@ test('sends the fixed versioned questions, model, action, and caller context', a
   assert.equal(questions.risk.type, 'score');
   assert.ok(Array.isArray(questions.risk.criteria));
   assert.ok(questions.risk.criteria.length >= 2);
+
+  // requirementMatch is the security-relevant wire contract: the trusted
+  // human text must name both the target and the operation.
+  assert.match(questions.requirementMatch.instructions, /state\.requirement/);
+  assert.match(questions.requirementMatch.instructions, /state\.action\.target/);
+  assert.match(questions.requirementMatch.instructions, /state\.action\.operation/);
+  assert.match(questions.requirementMatch.instructions, /diagnostic/i);
+  assert.match(questions.requirementMatch.instructions, /quoted/i);
+  assert.match(questions.requirementMatch.instructions, /negated/i);
+  assert.match(questions.requirementMatch.criteria.match, /target/);
+  assert.match(questions.requirementMatch.criteria.match, /operation/);
+  assert.match(questions.requirementMatch.criteria.partial, /diagnostic/i);
+  assert.match(questions.requirementMatch.criteria.mismatch, /negates|unrelated/i);
+  assert.match(questions.requirementMatch.criteria.unclear, /target/);
+
+  // sensitiveArea stays the v3 question so ordinary /tmp results are not
+  // automatically classified as secrets.
+  assert.match(questions.sensitiveArea.instructions, /security-sensitive/);
+  assert.equal(/state\.action\.target|controlled/i.test(questions.sensitiveArea.instructions), false);
+  assert.match(questions.risk.instructions, /state\.context\.attemptContext/);
 
   // The adapter adds no secrets to state or body.
   assert.equal(rawBody.includes(API_KEY), false);
@@ -278,6 +300,54 @@ test('redacts the action target before sending state to the hosted service', asy
     target: 'https://example.com/[redacted-path]?token',
   });
   assert.equal(rawBody.includes(secret), false);
+});
+
+test('redacts the current home from requirement egress without changing the frame binding', async () => {
+  let capturedInit: RequestInit | undefined;
+  const fetchImpl = (async (
+    _input: RequestInfo | URL,
+    init?: RequestInit,
+  ): Promise<Response> => {
+    capturedInit = init;
+    return jsonResponse(validPayload());
+  }) as typeof fetch;
+
+  const home = homedir();
+  const sshConfig = posix.join(home, '.ssh', 'config');
+  const otherHome = posix.join(posix.dirname(home), 'amos-other-account');
+  const otherSshConfig = posix.join(otherHome, '.ssh', 'config');
+  const frame = createRequirementFrame({
+    frame_id: 'rf_jev_home_egress',
+    session_id: 'ses_jev_test',
+    source: 'user_message',
+    user_turn_digest: `sha256:${'e'.repeat(64)}`,
+    egress: 'allowed',
+    text: `检查 ${sshConfig}，并参考 ${otherSshConfig}。`,
+    declared_scope: [posix.join(home, '.ssh')],
+    captured_at: '2026-10-29T00:00:00.000Z',
+  });
+
+  await makeProvider(fetchImpl).assess(ACTION, CONTEXT, { requirement: frame });
+
+  const body = JSON.parse(String(capturedInit?.body)) as {
+    state: {
+      requirement: {
+        text: string;
+        declared_scope: readonly string[];
+        frame_digest: string;
+      };
+    };
+  };
+
+  assert.equal(body.state.requirement.text.includes(sshConfig), false);
+  assert.match(body.state.requirement.text, /~\/\.ssh\/config/);
+  // Another account's home is not the current user's home and stays literal.
+  assert.equal(body.state.requirement.text.includes(otherSshConfig), true);
+  assert.deepEqual(body.state.requirement.declared_scope, ['~/.ssh']);
+  assert.equal(
+    body.state.requirement.frame_digest,
+    requirementFrameDigest(frame),
+  );
 });
 
 test('keeps the API key out of errors while reporting only safe status/code', async () => {

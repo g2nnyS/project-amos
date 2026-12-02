@@ -1203,7 +1203,7 @@ function jevManagedConfig(overrides: Record<string, unknown> = {}): Record<strin
       timeoutMs: 2_000,
       maxAttempts: 1,
       requirementEgress: 'denied',
-      targetEgress: 'workspace-relative',
+      targetEgress: 'controlled-outside',
       minimumCases: 2,
       maximumFalseAllowRate: 0.1,
       expiresAt: now + 3_600_000,
@@ -1267,7 +1267,7 @@ test('a Jev reviewer publishes a bound review projection without legacy reviewer
       review: {
         reviewer: string;
         jevConfigPath: string;
-        policy: { id: string };
+        policy: { id: string; targetEgress: string };
         calibration: { format: string };
         ceilingDigest: string;
         grantTtlMs: number;
@@ -1288,6 +1288,7 @@ test('a Jev reviewer publishes a bound review projection without legacy reviewer
   assert.equal(projection.managed.review?.reviewer, 'jev');
   assert.equal(projection.managed.review?.jevConfigPath, JEV_GLOBAL_PATH);
   assert.equal(projection.managed.review?.policy.id, 'policy-jev');
+  assert.equal(projection.managed.review?.policy.targetEgress, 'controlled-outside');
   assert.equal(projection.managed.review?.calibration.format, 'amos-review-calibration');
   assert.equal(projection.managed.review?.ceilingDigest, `sha256:${'e'.repeat(64)}`);
   assert.equal(projection.managed.review?.grantTtlMs, 20_000);

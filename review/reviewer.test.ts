@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { ReviewProvider } from './provider.ts';
+import type { ReviewProvider, ReviewProviderRequest } from './provider.ts';
 import { buildReviewProjection } from './projection.ts';
 import { createBoundedReviewer } from './reviewer.ts';
 import {
@@ -301,9 +301,67 @@ test('the calibrated policy egress ceilings bind the projection', async () => {
   );
 });
 
+test('a controlled external target needs a controlled-outside policy', async () => {
+  const controlled = buildReviewProjection(
+    makeProjectionInput({
+      action: { tool: 'edit', operation: 'write', target: '/tmp/amos-review/a.ts' },
+      targetEgress: 'controlled-outside',
+    }),
+  );
+  assert.equal(controlled.target, '/tmp/amos-review/a.ts');
+
+  for (const targetEgress of ['workspace-relative', 'denied'] as const) {
+    let calls = 0;
+    const provider: ReviewProvider = {
+      model: MODEL,
+      review: async () => {
+        calls += 1;
+        return makeFacts();
+      },
+    };
+    assert.deepEqual(
+      await reviewerWith(provider, { targetEgress }).review({
+        projection: controlled,
+        deterministicVerdict: 'confirm',
+      }),
+      { status: 'failed', code: 'projection_binding' },
+    );
+    assert.equal(calls, 0);
+  }
+
+  const seen: ReviewProviderRequest[] = [];
+  const outcome = await reviewerWith(
+    {
+      model: MODEL,
+      review: async request => {
+        seen.push(request);
+        return makeFacts();
+      },
+    },
+    { targetEgress: 'controlled-outside' },
+  ).review({
+    projection: controlled,
+    deterministicVerdict: 'confirm',
+  });
+
+  assert.equal(outcome.status, 'approved');
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]?.projection.target, '/tmp/amos-review/a.ts');
+});
+
 test('an invalid policy fails closed', async () => {
   assert.deepEqual(
     await reviewerWith(fakeProvider(makeFacts()), { timeoutMs: 0 }).review({
+      projection: PROJECTION,
+      deterministicVerdict: 'confirm',
+    }),
+    { status: 'failed', code: 'policy_invalid' },
+  );
+
+  assert.deepEqual(
+    await reviewerWith(fakeProvider(makeFacts()), {
+      targetEgress: 'bogus' as never,
+    }).review({
       projection: PROJECTION,
       deterministicVerdict: 'confirm',
     }),

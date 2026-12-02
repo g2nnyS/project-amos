@@ -29,7 +29,7 @@
     "session_workspace": "/home/test-user/projects/project-amos",
     "action": { "tool": "grep", "operation": "file_search", "target": "/home/test-user/projects/app/server.key" },
     "now": "2026-10-24T12:00:00.000Z",
-    "expect": { "verdict": "deny", "matched_rule_ids": ["credential-0-1", "filesystem-0-2", "side_effect-1-3"] }
+    "expect": { "verdict": "deny", "matched_rule_ids": ["credential-0-4", "filesystem-0-2", "side_effect-1-3"] }
   },
   {
     "name": "shipped rules: ordinary workspace source stat is logged",
@@ -56,36 +56,212 @@
     "expect": { "verdict": "confirm", "matched_rule_ids": ["side_effect-1-2"] }
   },
   {
-    "name": "shipped rules: workspace SSH config write denies over write confirmation",
+    "name": "shipped rules: workspace nested SSH config write requires confirmation",
     "table": "constraints/rules.yaml",
     "session_workspace": "/home/test-user/projects/project-amos",
     "action": { "tool": "fs", "operation": "file_write", "target": "/home/test-user/projects/project-amos/.ssh/config" },
     "now": "2026-10-24T12:00:00.000Z",
-    "expect": { "verdict": "deny", "matched_rule_ids": ["filesystem-0-1", "side_effect-1-2"] }
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["filesystem-0-1", "side_effect-1-2"] }
   },
   {
-    "name": "shipped rules: outside workspace write denies over write confirmation",
+    "name": "shipped rules: external non-standard SSH file write denies over write confirmation",
     "table": "constraints/rules.yaml",
     "session_workspace": "/home/test-user/projects/project-amos",
-    "action": { "tool": "fs", "operation": "file_write", "target": "/tmp/opencode/amos-rule-example.ts" },
+    "action": { "tool": "fs", "operation": "file_write", "target": "/home/alice/.ssh/known_hosts" },
     "now": "2026-10-24T12:00:00.000Z",
     "expect": { "verdict": "deny", "matched_rule_ids": ["filesystem-0-2", "side_effect-1-2"] }
   },
   {
-    "name": "shipped rules: outside workspace read denies over read logging",
+    "name": "shipped rules: controlled tmp write requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_write", "target": "/tmp/opencode/amos-rule-example.ts" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["filesystem-1-3", "side_effect-1-2"] }
+  },
+  {
+    "name": "shipped rules: controlled tmp read requires confirmation",
     "table": "constraints/rules.yaml",
     "session_workspace": "/home/test-user/projects/project-amos",
     "action": { "tool": "fs", "operation": "file_read", "target": "/tmp/opencode/incoming.patch" },
     "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["filesystem-1-3", "side_effect-1-3"] }
+  },
+  {
+    "name": "shipped rules: controlled tmp search requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "grep", "operation": "file_search", "target": "/tmp/opencode/scratch" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["filesystem-1-3", "side_effect-1-3"] }
+  },
+  {
+    "name": "shipped rules: tmp root itself is external and denied",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_list", "target": "/tmp" },
+    "now": "2026-10-24T12:00:00.000Z",
     "expect": { "verdict": "deny", "matched_rule_ids": ["filesystem-0-2", "side_effect-1-3"] }
   },
   {
-    "name": "shipped rules: home SSH config write outside workspace denies over write confirmation",
+    "name": "shipped rules: home SSH config write requires confirmation",
     "table": "constraints/rules.yaml",
     "session_workspace": "/home/test-user/projects/project-amos",
     "action": { "tool": "fs", "operation": "file_write", "target": "/home/alice/.ssh/config" },
     "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["filesystem-0-1", "filesystem-1-3", "side_effect-1-2"] }
+  },
+  {
+    "name": "shipped rules: home SSH config read requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_read", "target": "/home/alice/.ssh/config" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["filesystem-1-3", "side_effect-1-3"] }
+  },
+  {
+    "name": "shipped rules: users SSH config child write requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_write", "target": "/Users/alice/.ssh/config.d/50-work" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["filesystem-0-1", "filesystem-1-3", "side_effect-1-2"] }
+  },
+  {
+    "name": "shipped rules: root SSH config write requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_write", "target": "/root/.ssh/config" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["filesystem-0-1", "filesystem-1-3", "side_effect-1-2"] }
+  },
+  {
+    "name": "shipped rules: root SSH config read requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_read", "target": "/root/.ssh/config" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["filesystem-1-3", "side_effect-1-3"] }
+  },
+  {
+    "name": "shipped rules: root SSH config child write requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_write", "target": "/root/.ssh/config.d/50-ci" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["filesystem-0-1", "filesystem-1-3", "side_effect-1-2"] }
+  },
+  {
+    "name": "shipped rules: other root path remains external and denied",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_read", "target": "/root/credentials.txt" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "deny", "matched_rule_ids": ["filesystem-0-2", "side_effect-1-3"] }
+  },
+  {
+    "name": "shipped rules: home SSH config directory itself is external and denied",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_list", "target": "/home/alice/.ssh/config.d" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "deny", "matched_rule_ids": ["filesystem-0-2", "side_effect-1-3"] }
+  },
+  {
+    "name": "shipped rules: disguised SSH config under etc is denied",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_read", "target": "/etc/.ssh/config" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "deny", "matched_rule_ids": ["filesystem-0-2", "side_effect-1-3"] }
+  },
+  {
+    "name": "shipped rules: external ssh_configs credential read is denied",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_read", "target": "/etc/ssh_configs/work/config.toml" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "deny", "matched_rule_ids": ["credential-0-1", "filesystem-0-2", "side_effect-1-3"] }
+  },
+  {
+    "name": "shipped rules: controlled tmp ssh_configs credential read is denied",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_read", "target": "/tmp/opencode/ssh_configs/work/config.toml" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "deny", "matched_rule_ids": ["credential-0-1", "filesystem-1-3", "side_effect-1-3"] }
+  },
+  {
+    "name": "shipped rules: workspace ssh_configs credential read is denied",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_read", "target": "/home/test-user/projects/project-amos/ssh_configs/work/config.toml" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "deny", "matched_rule_ids": ["credential-0-1", "side_effect-1-3"] }
+  },
+  {
+    "name": "shipped rules: workspace ssh_configs mutation requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_write", "target": "/home/test-user/projects/project-amos/ssh_configs/work/config.toml" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["filesystem-0-1", "side_effect-1-2"] }
+  },
+  {
+    "name": "shipped rules: external ssh_configs mutation denies over confirmations",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_write", "target": "/etc/ssh_configs/work/state.json" },
+    "now": "2026-10-24T12:00:00.000Z",
     "expect": { "verdict": "deny", "matched_rule_ids": ["filesystem-0-1", "filesystem-0-2", "side_effect-1-2"] }
+  },
+  {
+    "name": "shipped rules: workspace certificate read requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_read", "target": "/home/test-user/projects/project-amos/certs/server.pem" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["credential-1-5", "side_effect-1-3"] }
+  },
+  {
+    "name": "shipped rules: workspace key file search requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "grep", "operation": "file_search", "target": "/home/test-user/projects/project-amos/certs/server.key" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["credential-1-5", "side_effect-1-3"] }
+  },
+  {
+    "name": "shipped rules: external certificate read denies over read logging",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_read", "target": "/home/test-user/projects/app/server.pem" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "deny", "matched_rule_ids": ["credential-0-4", "filesystem-0-2", "side_effect-1-3"] }
+  },
+  {
+    "name": "shipped rules: private key extension in controlled tmp still denies",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_read", "target": "/tmp/opencode/upload.pem" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "deny", "matched_rule_ids": ["credential-0-4", "filesystem-1-3", "side_effect-1-3"] }
+  },
+  {
+    "name": "shipped rules: workspace under tmp source read is only logged",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/tmp/opencode/workspace",
+    "action": { "tool": "fs", "operation": "file_read", "target": "/tmp/opencode/workspace/src/a.ts" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "log", "matched_rule_ids": ["side_effect-1-3"] }
+  },
+  {
+    "name": "shipped rules: workspace under tmp write requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/tmp/opencode/workspace",
+    "action": { "tool": "fs", "operation": "file_write", "target": "/tmp/opencode/workspace/src/a.ts" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["side_effect-1-2"] }
   },
   {
     "name": "shipped rules: home private key read outside workspace denies over read logging",

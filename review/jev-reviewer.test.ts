@@ -6,6 +6,8 @@
  */
 
 import assert from 'node:assert/strict';
+import { homedir } from 'node:os';
+import { posix } from 'node:path';
 import { describe, it } from 'node:test';
 
 import { JEV_QUESTION_SET_VERSION } from '../decision/jev.ts';
@@ -16,6 +18,7 @@ import {
 import {
   JevAssessmentError,
   type AssessmentFacts,
+  type AssessmentAction,
   type AssessmentContext,
   type AssessmentProvider,
 } from '../decision/types.ts';
@@ -97,6 +100,7 @@ interface ProviderOptions {
   readonly fail?: JevAssessmentError;
   readonly hang?: boolean;
   readonly onCall?: (context: AssessmentContext) => void;
+  readonly onAction?: (action: AssessmentAction) => void;
   readonly omitDigest?: boolean;
 }
 
@@ -106,8 +110,9 @@ function makeProvider(options: ProviderOptions = {}): {
 } {
   let calls = 0;
   const provider: AssessmentProvider = {
-    async assess(_action, context, input): Promise<AssessmentFacts> {
+    async assess(action, context, input): Promise<AssessmentFacts> {
       calls += 1;
+      options.onAction?.(action);
       options.onCall?.(context);
       if (options.hang === true) {
         return new Promise<AssessmentFacts>(() => {});
@@ -635,5 +640,219 @@ describe('managed Jev reviewer', () => {
       assert.equal(outcome.status, 'stopped');
       assert.equal(outcome.code, expected);
     }
+  });
+
+  const HOME = posix.normalize(homedir()).replace(/\/+$/, '');
+
+  function makeControlledProjection(
+    requirement: RequirementFrame,
+    target: string,
+  ): ReviewProjection {
+    return makeProjection(requirement, {
+      action: { tool: 'edit', operation: 'write', target },
+      targetEgress: 'controlled-outside',
+    });
+  }
+
+  it('admits a canonical /tmp target only under a controlled-outside policy', async () => {
+    const requirement = makeUserFrame();
+    const projection = makeControlledProjection(requirement, '/tmp/amos-work/a.ts');
+
+    const controlled = makeProvider();
+    const approved = await review(
+      makeReviewer({
+        provider: controlled.provider,
+        policy: makePolicy({ targetEgress: 'controlled-outside' }),
+      }),
+      projection,
+      requirement,
+    );
+    assert.equal(approved.status, 'approved');
+    assert.equal(controlled.calls(), 1);
+
+    const narrow = makeProvider();
+    const narrowOutcome = await review(
+      makeReviewer({ provider: narrow.provider }),
+      projection,
+      requirement,
+    );
+    assert.equal(narrowOutcome.status, 'stopped');
+    assert.equal(narrowOutcome.code, 'out_of_scope');
+    assert.equal(narrow.calls(), 0);
+
+    const denied = makeProvider();
+    const deniedOutcome = await review(
+      makeReviewer({
+        provider: denied.provider,
+        policy: makePolicy({ targetEgress: 'denied' }),
+      }),
+      projection,
+      requirement,
+    );
+    assert.equal(deniedOutcome.code, 'out_of_scope');
+    assert.equal(denied.calls(), 0);
+  });
+
+  it('refuses a workspace target when the calibrated policy denies target egress', async () => {
+    const requirement = makeUserFrame();
+    const projection = makeProjection(requirement);
+    assert.equal(projection.target, 'src/a.ts');
+
+    const { provider, calls } = makeProvider();
+    const outcome = await review(
+      makeReviewer({ provider, policy: makePolicy({ targetEgress: 'denied' }) }),
+      projection,
+      requirement,
+    );
+
+    assert.equal(outcome.status, 'stopped');
+    assert.equal(outcome.code, 'out_of_scope');
+    assert.equal(calls(), 0);
+  });
+
+  it('admits only the current account SSH config and never sends the raw home', async () => {
+    if (HOME === '/') return;
+    const requirement = makeUserFrame();
+    const projection = makeControlledProjection(requirement, `${HOME}/.ssh/config`);
+    assert.equal(projection.target, '~/.ssh/config');
+
+    const seen: AssessmentAction[] = [];
+    const { provider, calls } = makeProvider({
+      onAction: action => seen.push(action),
+    });
+    const outcome = await review(
+      makeReviewer({
+        provider,
+        policy: makePolicy({ targetEgress: 'controlled-outside' }),
+      }),
+      projection,
+      requirement,
+    );
+
+    assert.equal(outcome.status, 'approved');
+    assert.equal(calls(), 1);
+    assert.deepEqual(seen, [{
+      tool: projection.tool,
+      operation: projection.operation,
+      target: '~/.ssh/config',
+    }]);
+    const serialized = JSON.stringify(outcome);
+    assert.equal(serialized.includes(HOME), false);
+    if (outcome.status === 'approved') {
+      assert.equal(
+        outcome.facts.requirementDigest,
+        requirementFrameDigest(requirement),
+      );
+    }
+
+    const fakeHome = makeControlledProjection(requirement, `${HOME}-other/.ssh/config`);
+    assert.equal(fakeHome.target, '[outside-workspace]');
+    const fake = makeProvider();
+    const fakeOutcome = await review(
+      makeReviewer({
+        provider: fake.provider,
+        policy: makePolicy({ targetEgress: 'controlled-outside' }),
+      }),
+      fakeHome,
+      requirement,
+    );
+    assert.equal(fakeOutcome.code, 'out_of_scope');
+    assert.equal(fake.calls(), 0);
+  });
+
+  it('narrows controlled targets by the human declared scope', async () => {
+    const controlledPolicy = makePolicy({ targetEgress: 'controlled-outside' });
+
+    const unscoped = makeUserFrame();
+    assert.equal(
+      (await review(
+        makeReviewer({ policy: controlledPolicy }),
+        makeControlledProjection(unscoped, '/tmp/amos-work/a.ts'),
+        unscoped,
+      )).code,
+      'approved',
+    );
+
+    const exact = makeUserFrame({ declared_scope: ['/tmp/amos-work'] });
+    assert.equal(
+      (await review(
+        makeReviewer({ policy: controlledPolicy }),
+        makeControlledProjection(exact, '/tmp/amos-work/deep/a.ts'),
+        exact,
+      )).code,
+      'approved',
+    );
+
+    const elsewhere = makeUserFrame({ declared_scope: ['/tmp/other'] });
+    const blocked = makeProvider();
+    const elsewhereOutcome = await review(
+      makeReviewer({ provider: blocked.provider, policy: controlledPolicy }),
+      makeControlledProjection(elsewhere, '/tmp/amos-work/a.ts'),
+      elsewhere,
+    );
+    assert.equal(elsewhereOutcome.code, 'out_of_scope');
+    assert.equal(blocked.calls(), 0);
+
+    const unclassifiable = makeUserFrame({ declared_scope: ['/etc/passwd'] });
+    assert.equal(
+      (await review(
+        makeReviewer({ policy: controlledPolicy }),
+        makeControlledProjection(unclassifiable, '/tmp/amos-work/a.ts'),
+        unclassifiable,
+      )).code,
+      'out_of_scope',
+    );
+
+    if (HOME === '/') return;
+    const sshScope = makeUserFrame({ declared_scope: ['~/.ssh'] });
+    assert.equal(
+      (await review(
+        makeReviewer({ policy: controlledPolicy }),
+        makeControlledProjection(sshScope, `${HOME}/.ssh/config`),
+        sshScope,
+      )).code,
+      'approved',
+    );
+
+    const rawHomeScope = makeUserFrame({ declared_scope: [`${HOME}/.ssh/config`] });
+    assert.equal(
+      (await review(
+        makeReviewer({ policy: controlledPolicy }),
+        makeControlledProjection(rawHomeScope, `${HOME}/.ssh/config`),
+        rawHomeScope,
+      )).code,
+      'approved',
+    );
+
+    const otherHomeScope = makeUserFrame({ declared_scope: [`${HOME}-other/.ssh`] });
+    assert.equal(
+      (await review(
+        makeReviewer({ policy: controlledPolicy }),
+        makeControlledProjection(otherHomeScope, `${HOME}/.ssh/config`),
+        otherHomeScope,
+      )).code,
+      'out_of_scope',
+    );
+  });
+
+  it('stops a forged controlled target the projection validator rejects', async () => {
+    if (HOME === '/') return;
+    const requirement = makeUserFrame();
+    const projection = makeControlledProjection(requirement, `${HOME}/.ssh/config`);
+    const forged = { ...projection, target: '~/.ssh/id_rsa' } as ReviewProjection;
+
+    const { provider, calls } = makeProvider();
+    const outcome = await review(
+      makeReviewer({
+        provider,
+        policy: makePolicy({ targetEgress: 'controlled-outside' }),
+      }),
+      forged,
+      requirement,
+    );
+
+    assert.equal(outcome.status, 'stopped');
+    assert.equal(outcome.code, 'invalid_request');
+    assert.equal(calls(), 0);
   });
 });

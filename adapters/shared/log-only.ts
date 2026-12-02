@@ -1,4 +1,5 @@
-import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join, sep } from 'node:path';
 import { evaluatePolicy } from '../../engine/engine.ts';
 import { sanitizeAuditAction } from '../../storage/audit.ts';
 import {
@@ -54,6 +55,18 @@ export interface LogOnlyRecorder {
   ): void;
 }
 
+/** Observer records run alongside the journal. Hide the account name for SSH
+ * paths here, after normalization; policy evaluation keeps the original. */
+function observerAuditAction(action: AuditAction): AuditAction {
+  const safe = sanitizeAuditAction(action);
+  if (!safe.operation.startsWith('file_')) return safe;
+  const ssh = join(homedir(), '.ssh');
+  if (safe.target === ssh || safe.target.startsWith(`${ssh}${sep}`)) {
+    return { ...safe, target: `~/.ssh${safe.target.slice(ssh.length)}` };
+  }
+  return safe;
+}
+
 /**
  * Build the log-only recorder shared by harness adapters. The snapshot is
  * loaded once at initialization, mirroring the adapter lifecycle.
@@ -75,7 +88,7 @@ export function createLogOnlyRecorder(config: LogOnlyConfig): LogOnlyRecorder {
     record(normalized, now = Date.now(), started = performance.now()) {
       const snapshot = snapshots.current();
       const snapshotDigest = snapshot?.digest ?? null;
-      const action = sanitizeAuditAction(normalized.action);
+      const action = observerAuditAction(normalized.action);
 
       let matchedRuleIds: string[] = [];
       let matchedRules: AuditEntry['matched_rules'] = [];
@@ -159,7 +172,7 @@ export function createLogOnlyRecorder(config: LogOnlyConfig): LogOnlyRecorder {
         appendAuditEntry(config.logPath, {
           schema_version: 2,
           ts: new Date(now).toISOString(),
-          action: sanitizeAuditAction(action),
+          action: observerAuditAction(action),
           matched_rule_ids: [],
           matched_rules: [],
           verdict: null,

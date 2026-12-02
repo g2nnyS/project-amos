@@ -33,7 +33,9 @@ interface Fixture {
   readonly root: string;
 }
 
-function fixture(t: TestContext, global = true): Fixture {
+type CatalogMode = 'full' | 'legacy' | 'none';
+
+function fixture(t: TestContext, catalog: CatalogMode = 'full'): Fixture {
   const root = mkdtempSync(join(tmpdir(), 'amos-publication-'));
   const workspace = join(root, 'workspace');
   mkdirSync(workspace, { recursive: true });
@@ -42,12 +44,8 @@ function fixture(t: TestContext, global = true): Fixture {
   const cp = createControlPlane({
     databasePath: join(root, 'governance.sqlite'),
     rawSchema: readSchema(),
-    ...(global
-      ? {
-          rulesYaml: readFileSync(RULES, 'utf8'),
-          guidanceSource: readFileSync(GUIDANCE, 'utf8'),
-        }
-      : {}),
+    ...(catalog === 'none' ? {} : { rulesYaml: readFileSync(RULES, 'utf8') }),
+    ...(catalog === 'full' ? { guidanceSource: readFileSync(GUIDANCE, 'utf8') } : {}),
     publishArtifact: (input) => writeActivationArtifact(input),
     now: clock.now,
   });
@@ -144,6 +142,62 @@ test('publication compiles the P1 snapshot, writes a loadable artifact, and bind
   if (loaded.status === 'ready') {
     assert.equal(loaded.runtime.epoch, 1);
     assert.equal(loaded.runtime.execution('runtime').digest, activation.enforcement.runtime.digest);
+  }
+});
+
+const NEW_MANDATORY_RULE_IDS = ['credential-0-4', 'credential-1-5', 'filesystem-1-3'] as const;
+
+test('both global catalog paths enforce new mandatory exclusions and PRD verdicts', (t) => {
+  for (const mode of ['full', 'legacy'] as const) {
+    const { cp, clock, workspace } = fixture(t, mode);
+    const project = cp.createProject({ name: `Mandatory ${mode}`, workspace }, human());
+
+    for (const id of NEW_MANDATORY_RULE_IDS) {
+      assert.ok(
+        MANDATORY_LEGACY_RULE_REFS.some((ref) => ref.id === id),
+        `${mode}: ${id} must be mandatory`,
+      );
+      const validation = cp.validateCandidate(project.id, {
+        rules: [projectRule()],
+        activation: { includedRuleIds: null, excludedRuleIds: [id] },
+      });
+      assert.equal(validation.valid, false, `${mode}: ${id} exclusion must fail`);
+      assert.ok(
+        validation.issues.some((issue) => issue.code === 'mandatory_exclusion'),
+        `${mode}: ${id} must report mandatory_exclusion`,
+      );
+    }
+
+    const published = publish(cp, clock, project.id, {
+      rules: [projectRule()],
+      activation: { includedRuleIds: null, excludedRuleIds: [] },
+    });
+    for (const id of NEW_MANDATORY_RULE_IDS) {
+      assert.equal(
+        published.snapshot.activationSnapshot.activeRules.find((entry) => entry.id === id)?.mandatory,
+        true,
+        `${mode}: ${id} must be published as mandatory`,
+      );
+    }
+
+    const cases = [
+      ['/tmp/opencode/a.ts', 'file_read', 'confirm'],
+      ['/home/alice/.ssh/config', 'file_read', 'confirm'],
+      ['/home/alice/.ssh/config', 'file_write', 'confirm'],
+      ['/root/.ssh/config.d/50-ci', 'file_write', 'confirm'],
+      ['/etc/ssh_configs/work/state.json', 'file_write', 'deny'],
+      ['/etc/ssh_configs/work/config.toml', 'file_read', 'deny'],
+      ['/tmp/opencode/ssh_configs/work/config.toml', 'file_read', 'deny'],
+      ['/home/alice/server.pem', 'file_read', 'deny'],
+      [join(workspace, 'certs/server.pem'), 'file_read', 'confirm'],
+      [join(workspace, 'ssh_configs/work/config.toml'), 'file_write', 'confirm'],
+    ] as const;
+    for (const [target, operation, verdict] of cases) {
+      const decision = cp.simulate(project.id, {
+        action: { tool: 'fs', operation, target },
+      });
+      assert.equal(decision.verdict, verdict, `${mode}: ${operation} ${target}`);
+    }
   }
 });
 
@@ -265,7 +319,7 @@ test('YAML document round-trips rules, activation, and injection metadata', (t) 
 });
 
 test('empty runtime projections stay legal and allow by default', (t) => {
-  const { cp, clock, workspace } = fixture(t, false);
+  const { cp, clock, workspace } = fixture(t, 'none');
   const project = cp.createProject({ name: 'Advisory only', workspace }, human());
   const published = publish(cp, clock, project.id, {
     rules: [makeAdvisoryRule('advice-only')],

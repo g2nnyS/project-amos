@@ -1,8 +1,8 @@
 # 封闭命中条件词表（G0 冻结）
 
-冻结时间：2026-10-24。规则集翻译完成后冻结；2026-11-07 移除产品专属条目后剩余 9 条安全规则。当前示例表共 21 条：9 条 `policy_class: security`（6 条 deterministic + 3 条 advisory_only）与 12 条 `policy_class: engineering` 的 advisory_only 工程规范（`engineering-2-1` 至 `engineering-2-12`）。后续规则只能复用下表，无法表达时标 `advisory_only`，不得新增一次性命中条件操作符。机器字段名保留 `predicate`；中文口径统一为「命中条件」。
+冻结时间：2026-10-24。规则集翻译完成后冻结；2026-11-07 移除产品专属条目后剩余 9 条安全规则，2026-11-29 按受控外部目标补充 3 条安全规则，当前共 12 条安全规则。当前示例表共 24 条：12 条 `policy_class: security`（9 条 deterministic + 3 条 advisory_only）与 12 条 `policy_class: engineering` 的 advisory_only 工程规范（`engineering-2-1` 至 `engineering-2-12`）。后续规则只能复用下表，无法表达时标 `advisory_only`，不得新增一次性命中条件操作符。机器字段名保留 `predicate`；中文口径统一为「命中条件」。
 
-规则表采用严格 schema：顶层数组至少 1 条规则；`rule`、`source`、`predicate` 及每种 `args` 均禁止未知字段。每条规则必须声明 `policy_class`（`security` 或 `engineering`）与 `enforcement`（`runtime`、`ci`、`server` 或 `advisory`）。`advisory_only` 必须搭配 `enforcement: advisory` 且 `predicate: null`；`deterministic` 只能使用 `runtime`、`ci` 或 `server`。当前 21 条规则中 9 条为 `security`（6 条 deterministic runtime、3 条 advisory_only），12 条为 `engineering` 的 advisory_only 工程规范。
+规则表采用严格 schema：顶层数组至少 1 条规则；`rule`、`source`、`predicate` 及每种 `args` 均禁止未知字段。每条规则必须声明 `policy_class`（`security` 或 `engineering`）与 `enforcement`（`runtime`、`ci`、`server` 或 `advisory`）。`advisory_only` 必须搭配 `enforcement: advisory` 且 `predicate: null`；`deterministic` 只能使用 `runtime`、`ci` 或 `server`。当前 24 条规则中 12 条为 `security`（9 条 deterministic runtime、3 条 advisory_only），12 条为 `engineering` 的 advisory_only 工程规范。
 
 当前引擎中只有 `predicate`、`on_hit` 和 `ttl` 直接参与裁决；`dimension`、`scope`、`owner`、`policy_class` 与 `enforcement` 是经过校验并写入审计的治理元数据。按 `scope` 选规则、按 `owner` 实施写权限、按 `policy_class` 选择策略包尚未实现，不能当成已成立的能力。
 
@@ -43,18 +43,23 @@ AST/编译器/linter 的 finding 不能塞进当前三字段 action。未来受�
 
 ## 用成对动作验证正常与受保护行为
 
-编写或修改规则时，同时写下普通动作与受保护动作，并分别断言 `verdict` 和完整 `matched_rule_ids`。下表每项都对应 `fixtures/shipped-rules.json` 中的可执行用例；这些用例直接加载本仓库的 `constraints/rules.yaml`，session workspace 为 `/home/test-user/projects/project-amos`，规则 ID 按规则表顺序列出。
+编写或修改规则时，同时写下普通动作与受保护动作，并分别断言 `verdict` 和完整 `matched_rule_ids`。下表每项都对应 `fixtures/shipped-rules.json` 中的可执行用例；这些用例直接加载本仓库的 `constraints/rules.yaml`，除工作区位于 `/tmp` 的用例外 session workspace 为 `/home/test-user/projects/project-amos`，规则 ID 按规则表顺序列出。
 
 | 场景 | 普通动作与预期 | 受保护动作与预期 |
 | --- | --- | --- |
 | 读取 | `file_read /home/test-user/projects/project-amos/a.ts` → `log`；`side_effect-1-3` | `file_read /home/test-user/projects/project-amos/.ssh/id_ed25519` → `deny`；`credential-0-1`、`side_effect-1-3` |
-| 检索 | `file_search /home/test-user/projects/project-amos/constraints` → `log`；`side_effect-1-3` | `file_search /home/test-user/projects/app/server.key` → `deny`；`credential-0-1`、`filesystem-0-2`、`side_effect-1-3` |
+| 检索 | `file_search /home/test-user/projects/project-amos/constraints` → `log`；`side_effect-1-3` | `file_search /home/test-user/projects/app/server.key` → `deny`；`credential-0-4`、`filesystem-0-2`、`side_effect-1-3` |
 | 元数据 | `file_stat /home/test-user/projects/project-amos/constraints/rules.yaml` → `log`；`side_effect-1-3` | `file_stat /etc/hostname` → `deny`；`filesystem-0-2`、`side_effect-1-3` |
-| 写入受保护配置 | `file_write /home/test-user/projects/project-amos/a.ts` → `confirm`；`side_effect-1-2` | `file_write /home/test-user/projects/project-amos/.ssh/config` → `deny`；`filesystem-0-1`、`side_effect-1-2` |
-| 写出工作区 | `file_write /home/test-user/projects/project-amos/a.ts` → `confirm`；`side_effect-1-2` | `file_write /tmp/opencode/amos-rule-example.ts` → `deny`；`filesystem-0-2`、`side_effect-1-2` |
+| 工作区写入 | `file_write /home/test-user/projects/project-amos/a.ts` → `confirm`；`side_effect-1-2` | `file_write /etc/ssh_configs/work/state.json` → `deny`；`filesystem-0-1`、`filesystem-0-2`、`side_effect-1-2` |
+| SSH 配置变更 | `file_write /home/test-user/projects/project-amos/ssh_configs/work/config.toml` → `confirm`；`filesystem-0-1`、`side_effect-1-2` | `file_read /tmp/opencode/ssh_configs/work/config.toml` → `deny`；`credential-0-1`、`filesystem-1-3`、`side_effect-1-3` |
+| 受控 /tmp | `file_write /tmp/opencode/amos-rule-example.ts` → `confirm`；`filesystem-1-3`、`side_effect-1-2` | `file_read /tmp/opencode/incoming.patch` → `confirm`；`filesystem-1-3`、`side_effect-1-3` |
+| 常规 SSH 配置 | `file_read /home/alice/.ssh/config` → `confirm`；`filesystem-1-3`、`side_effect-1-3` | `file_write /root/.ssh/config.d/50-ci` → `confirm`；`filesystem-0-1`、`filesystem-1-3`、`side_effect-1-2` |
+| 其余外部 | `file_read /etc/.ssh/config` → `deny`；`filesystem-0-2`、`side_effect-1-3` | `file_read /tmp/opencode/upload.pem` → `deny`；`credential-0-4`、`filesystem-1-3`、`side_effect-1-3` |
+| 工作区密钥扩展名 | `file_read /home/test-user/projects/project-amos/certs/server.pem` → `confirm`；`credential-1-5`、`side_effect-1-3` | `file_search /home/test-user/projects/project-amos/certs/server.key` → `confirm`；`credential-1-5`、`side_effect-1-3` |
+| 工作区位于 /tmp | `file_read /tmp/opencode/workspace/src/a.ts` → `log`；`side_effect-1-3` | 同路径 `file_write` → `confirm`；`side_effect-1-2` |
 | HTTP 查询 | `http_request https://example.test/ok` → `allow`；无命中规则 | `http_request https://127.0.0.1:18765/api/connections/batch?token=SECRET` → `deny`；`credential-0-2` |
 
-普通源码读取、检索和元数据操作保持 `log`，合法工作区写入保持 `confirm`；私钥、SSH 配置或工作区外目标叠加命中保护规则时，最终裁决按 `deny > confirm > log` 收紧。新增规则沿用这种正反例写法，避免只验证保护动作而遗漏正常工作的回归。
+普通源码读取、检索和元数据操作保持 `log`，合法工作区写入保持 `confirm`；SSH 配置变更（包括 `.ssh/config`、`config.d` 与 `ssh_configs/**`）至少进入 `confirm`；工作区外 `/tmp` 子路径与常规用户（含 `/root`）SSH 配置进入 `confirm`，其余外部路径保持 `deny`。私钥路径、`ssh_configs/*/config.toml` 秘密读取与工作区外 `.pem`/`.key` 叠加更严格的 `deny`。工作区本身位于 `/tmp` 时，工作区内读取仍为 `log`。新增规则沿用这种正反例写法，避免只验证保护动作而遗漏正常工作的回归。
 
 ## 本次表达力缺口
 

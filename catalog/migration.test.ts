@@ -6,7 +6,8 @@ import { parse } from 'yaml';
 
 import { GUIDANCE_PACKS } from '../guidance/packs.ts';
 import { createProjectActivationCompiler } from '../activation/compiler.ts';
-import { RAW_SCHEMA, project } from '../activation/test-support.ts';
+import { NOW, RAW_SCHEMA, project } from '../activation/test-support.ts';
+import { evaluatePolicy } from '../engine/engine.ts';
 import {
   allCatalogRuleRefs,
   CatalogMigrationError,
@@ -144,5 +145,56 @@ test('the complete migrated catalog compiles as one explicitly activated dual pr
   assert.ok(snapshot.advisory.status === 'ready');
   if (snapshot.advisory.status === 'ready') {
     assert.equal(snapshot.advisory.snapshot.rules.length, snapshot.activeRules.filter(({ injection }) => injection !== null).length);
+  }
+});
+
+const NEW_MANDATORY_RULE_IDS = ['credential-0-4', 'credential-1-5', 'filesystem-1-3'] as const;
+
+test('new mandatory baseline rules cannot be excluded and keep their PRD verdicts', () => {
+  const compiler = createProjectActivationCompiler(catalog.compilerOptions);
+  for (const id of NEW_MANDATORY_RULE_IDS) {
+    assert.ok(
+      MANDATORY_LEGACY_RULE_REFS.some((ref) => ref.id === id),
+      `${id} must be in the mandatory baseline`,
+    );
+    assert.throws(
+      () => compiler.compile(project({
+        workspace: '/work/typescript',
+        selectedRuleRefs: allCatalogRuleRefs(catalog),
+        excludedRuleIds: [id],
+        advisoryBaselineRuleIds: [],
+      })),
+      (error: unknown) => (error as { code?: string }).code === 'activation_error',
+      `${id} must not be excludable`,
+    );
+  }
+
+  const snapshot = compiler.compile(project({
+    workspace: '/work/typescript',
+    selectedRuleRefs: allCatalogRuleRefs(catalog),
+    advisoryBaselineRuleIds: [],
+  }));
+  const cases = [
+    ['/tmp/opencode/a.ts', 'file_read', 'confirm'],
+    ['/home/alice/.ssh/config', 'file_read', 'confirm'],
+    ['/home/alice/.ssh/config', 'file_write', 'confirm'],
+    ['/root/.ssh/config.d/50-ci', 'file_write', 'confirm'],
+    ['/etc/ssh_configs/work/state.json', 'file_write', 'deny'],
+    ['/etc/ssh_configs/work/config.toml', 'file_read', 'deny'],
+    ['/tmp/opencode/ssh_configs/work/config.toml', 'file_read', 'deny'],
+    ['/home/alice/server.pem', 'file_read', 'deny'],
+    ['/work/typescript/certs/server.pem', 'file_read', 'confirm'],
+    ['/work/typescript/ssh_configs/work/config.toml', 'file_write', 'confirm'],
+  ] as const;
+  for (const [target, operation, verdict] of cases) {
+    assert.equal(
+      evaluatePolicy(
+        { tool: 'fs', operation, target },
+        snapshot.enforcement.runtime.rules,
+        NOW,
+      ).verdict,
+      verdict,
+      `${operation} ${target}`,
+    );
   }
 });

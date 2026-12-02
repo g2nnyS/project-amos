@@ -625,6 +625,7 @@ function createDefaultDependencies(
 
 const MAX_GUIDANCE_SESSIONS = 32;
 const MAX_QUEUED_TOOL_CALLS = 256;
+const MAX_MANAGED_REQUIREMENT_BINDINGS = 32;
 /** Bound the safe semantic context so compound commands stay reviewable. */
 const MAX_ASSESSMENT_CONTEXT_OPERATIONS = 16;
 
@@ -745,13 +746,13 @@ export default function amosPiLogOnly(
     key: string,
     text: string,
     egress: 'allowed' | 'denied',
-  ): void {
+  ): string | null {
     const store = requirementRegistry(directory, key);
     if (store === null) {
-      return;
+      return null;
     }
     try {
-      store.registry.captureUserMessage({
+      const result = store.registry.captureUserMessage({
         sessionId: safeManagedSessionId(key),
         text,
         egress,
@@ -760,10 +761,46 @@ export default function amosPiLogOnly(
         capturedBy: 'harness',
         epoch: store.epoch,
       });
+      return result.status === 'captured' ? result.digest : null;
     } catch {
-      // A failed capture leaves the previous version in place; the gate reads
-      // the persisted state and stops when it is not `ready`.
+      // A failed capture leaves the previous persisted version in place; the
+      // managed gate refuses it because no digest was bound for this load.
+      return null;
     }
+  }
+
+  function requirementBindingKey(directory: string, key: string): string {
+    // The length prefix keeps directory/session pairs unambiguous.
+    return `${directory.length}:${directory}${key}`;
+  }
+
+  /** Only controlled-outside review requires a capture from this plugin load. */
+  function requirementNeedsProcessBinding(config: PiManagedConfig): boolean {
+    return (
+      config.review !== null &&
+      config.review.policy.targetEgress === 'controlled-outside'
+    );
+  }
+
+  function rememberManagedRequirement(
+    directory: string,
+    key: string,
+    digest: string,
+  ): void {
+    const binding = requirementBindingKey(directory, key);
+    managedRequirementDigests.delete(binding);
+    managedRequirementDigests.set(binding, digest);
+    while (managedRequirementDigests.size > MAX_MANAGED_REQUIREMENT_BINDINGS) {
+      const oldest = managedRequirementDigests.keys().next().value;
+      if (oldest === undefined || oldest === binding) {
+        break;
+      }
+      managedRequirementDigests.delete(oldest);
+    }
+  }
+
+  function forgetManagedRequirement(directory: string, key: string): void {
+    managedRequirementDigests.delete(requirementBindingKey(directory, key));
   }
 
   function revokeRequirement(directory: string, key: string): void {
@@ -782,6 +819,7 @@ export default function amosPiLogOnly(
     directory: string,
     key: string,
     epoch: number,
+    requireProcessBinding: boolean,
   ): HarnessRequirementState {
     const unavailable: HarnessRequirementState = {
       status: 'unavailable',
@@ -798,12 +836,19 @@ export default function amosPiLogOnly(
         safeManagedSessionId(key),
         epoch,
       );
-      return {
-        status: resolved.status,
-        frame: resolved.frame,
-        version: resolved.version,
-        digest: resolved.digest,
-      };
+      if (resolved.status !== 'ready' || !requireProcessBinding) {
+        return resolved;
+      }
+      // A controlled-outside confirm only accepts a frame captured through this
+      // load's managed interactive input. A persisted `ready` record from
+      // another process or plugin load stops as `missing`.
+      const bound = managedRequirementDigests.get(
+        requirementBindingKey(directory, key),
+      );
+      if (bound === undefined || bound !== resolved.digest) {
+        return { status: 'missing', frame: null, version: null, digest: null };
+      }
+      return resolved;
     } catch {
       return unavailable;
     }
@@ -821,6 +866,9 @@ export default function amosPiLogOnly(
   // Versioned, restart-recovered requirement state for the managed gate. The
   // in-memory store above still backs the advisory literal-command path.
   const requirementRegistries = new Map<string, RequirementRegistry>();
+  // Process-local binding from the managed interactive capture to its frame
+  // digest. Persisted records survive restarts; this binding does not.
+  const managedRequirementDigests = new Map<string, string>();
   const requirementContexts = new Map<
     string,
     { readonly projectId: string; readonly epoch: number } | null
@@ -1001,7 +1049,13 @@ export default function amosPiLogOnly(
         activation: loaded.runtime,
         auditPath: configured.auditPath,
         sessionId: safeManagedSessionId(key),
-        requirement: () => requirementState(directory, key, loaded.runtime.epoch),
+        requirement: () =>
+          requirementState(
+            directory,
+            key,
+            loaded.runtime.epoch,
+            requirementNeedsProcessBinding(configured),
+          ),
         review,
         now: () => Date.now(),
       });
@@ -1869,12 +1923,15 @@ export default function amosPiLogOnly(
       // Initialization is best-effort; tool hooks retry ensure if needed.
     }
     try {
+      const key = sessionKey(ctx);
+      // A reload, resume, fork, or new session never inherits the interactive
+      // capture from an earlier load.
+      forgetManagedRequirement(ctx.cwd, key);
       // Only a genuinely new session resets advisory state. A reload or resume
       // keeps the existing injector session for this key when one exists.
       if (!isRecord(event) || event.reason !== 'new') {
         return;
       }
-      const key = sessionKey(ctx);
       guidanceSessions.delete(key);
       forgetQueuedCalls(key);
       forgetManagedPending(key);
@@ -1884,10 +1941,46 @@ export default function amosPiLogOnly(
     }
   });
 
+  // before_agent_start.prompt has already expanded file-backed templates and
+  // skills. Only the interactive input hook supplies a direct managed turn.
+  pi.on('input', (event, ctx) => {
+    const key = sessionKey(ctx);
+    const managed = managedStateFor(ctx.cwd, key);
+    if (managed.status !== 'enabled') return;
+    if (event.source === 'interactive') {
+      try {
+        const egress = managed.config.requirementEgress;
+        requirementStore.captureUserMessage(key, event.text, egress);
+        const digest = captureRequirement(ctx.cwd, key, event.text, egress);
+        if (digest !== null) {
+          if (requirementNeedsProcessBinding(managed.config)) {
+            rememberManagedRequirement(ctx.cwd, key, digest);
+          } else {
+            forgetManagedRequirement(ctx.cwd, key);
+          }
+          return;
+        }
+      } catch {
+        // Invalid turns invalidate the previous requirement as well.
+      }
+    }
+    forgetManagedRequirement(ctx.cwd, key);
+    requirementStore.clear(key);
+    revokeRequirement(ctx.cwd, key);
+  });
+
   pi.on('before_agent_start', (event, ctx) => {
     try {
+      const key = sessionKey(ctx);
+      const managedActive = managedStateFor(ctx.cwd, key).status === 'enabled';
       if (event.messageType !== 'user') {
-        // Custom-message runs are never touched by this extension.
+        // Custom-message runs skip `input`; they are a new non-interactive turn
+        // and must not inherit the preceding interactive capture.
+        if (managedActive) {
+          forgetManagedRequirement(ctx.cwd, key);
+          requirementStore.clear(key);
+          revokeRequirement(ctx.cwd, key);
+        }
         return undefined;
       }
 
@@ -1907,54 +2000,31 @@ export default function amosPiLogOnly(
       // Capture the direct user turn before any advisory selection. Only a
       // real user message creates a frame; invalid or oversized turns drop the
       // old one so it can never be reused for a later action.
-      const key = sessionKey(ctx);
       const actionAssessmentConfig =
         state.status === 'enabled' &&
         state.config !== null &&
         state.config.actionAssessment
           ? state.config
           : null;
-      const managedState = managedStateFor(ctx.cwd, sessionKey(ctx));
-      const managedActive = managedState.status === 'enabled';
-      if (managedActive && managedState.status === 'enabled') {
-        // Managed mode captures the direct user turn for the independent
-        // reviewer. The default egress is denied; only an explicit
-        // requirementEgress: "allowed" sends the text.
+      if (!managedActive && actionAssessmentConfig !== null) {
         try {
           requirementStore.captureUserMessage(
             key,
             typeof event.prompt === 'string' ? event.prompt : '',
-            managedState.config.requirementEgress,
+            actionAssessmentConfig.requirementEgress,
           );
           captureRequirement(
             ctx.cwd,
             key,
             typeof event.prompt === 'string' ? event.prompt : '',
-            managedState.config.requirementEgress,
+            actionAssessmentConfig.requirementEgress,
           );
         } catch {
           requirementStore.clear(key);
           revokeRequirement(ctx.cwd, key);
         }
-      } else if (actionAssessmentConfig === null) {
+      } else if (!managedActive) {
         requirementStore.clear(key);
-      } else {
-        try {
-          requirementStore.captureUserMessage(
-            key,
-            typeof event.prompt === 'string' ? event.prompt : '',
-            actionAssessmentConfig.requirementEgress,
-          );
-          captureRequirement(
-            ctx.cwd,
-            key,
-            typeof event.prompt === 'string' ? event.prompt : '',
-            actionAssessmentConfig.requirementEgress,
-          );
-        } catch {
-          requirementStore.clear(key);
-          revokeRequirement(ctx.cwd, key);
-        }
       }
       if (!guidanceIsEnabled(ctx)) {
         removeSection();
