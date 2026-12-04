@@ -16,9 +16,9 @@
 
 ## 真实随附规则表
 
-`fixtures/shipped-rules.json` 的 15 条用例全部评估真实 `constraints/rules.yaml`，并精确断言按表顺序排列的命中 ID：
+`fixtures/shipped-rules.json` 的 22 条用例全部评估真实 `constraints/rules.yaml`，并精确断言按表顺序排列的命中 ID：
 
-- 普通工作区源码的 `file_read`、`file_search`、`file_stat` 为 `log`，合法 `file_write` 为 `confirm`。
+- 普通工作区根级源码的 `file_read`、`file_search`、`file_stat` 为 `log`；`src/**`、`docs/**` 与依赖清单读取、常见 API 连接、开发子进程和环境读取为 `confirm`，合法 `file_write` 为 `confirm`。
 - 工作区内私钥读取同时命中 `credential-0-1` 与 `side_effect-1-3`，最终为 `deny`。
 - 私钥检索、工作区外读取/元数据/写入及 SSH 配置写入均覆盖更弱的 `log` 或 `confirm`，最终为 `deny`。
 - URL 查询中的凭据键命中 `credential-0-2`；普通 HTTP 请求未命中规则，独立引擎返回 `allow`。

@@ -12,7 +12,7 @@ import { after, test } from 'node:test';
 import { createProjectActivationCompiler } from '../activation/compiler.ts';
 import { createActivationRuntime } from '../activation/runtime.ts';
 import {
-  injection,
+  entry,
   options as compilerOptions,
   project as projectInput,
 } from '../activation/test-support.ts';
@@ -32,20 +32,10 @@ function emptyFixture() {
   const workspace = join(root, 'workspace');
   mkdirSync(workspace, { recursive: true });
   mkdirSync(join(root, 'audit'), { recursive: true });
-  const advice: VersionedRule = {
-    id: 'retry-advice',
-    version: 1,
-    rule: null,
-    narrative: 'Advisory-only project guidance.',
-    provenance: {
-      kind: 'guidance-pack-seed',
-      sourceDigest: `sha256:${'a'.repeat(64)}`,
-      packId: 'retry-pack',
-      packVersion: 'v1',
-      sourceRef: 'docs/guidance.md',
-    },
-    injection: { ...injection('typescript'), level: 2 },
-  };
+  const advice: VersionedRule = entry('retry-log', {
+    on_hit: 'log',
+    narrative: 'Audit ordinary file writes while exercising result journaling.',
+  });
   const base = compilerOptions();
   const compiler = createProjectActivationCompiler({
     ...base,
@@ -56,7 +46,7 @@ function emptyFixture() {
     projectInput({
       projectId: 'harness-retry',
       workspace,
-      selectedRuleRefs: [{ id: 'retry-advice', version: 1 }],
+      selectedRuleRefs: [{ id: 'retry-log', version: 1 }],
       advisoryBaselineRuleIds: [],
     }),
   );

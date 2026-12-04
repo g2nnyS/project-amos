@@ -227,3 +227,84 @@ test('both projection boundaries reject malformed retry facts and arbitrary text
     assert.equal(isReviewProjection({ ...first, attemptContext }), false);
   }
 });
+
+const RULE_GUIDANCE = [
+  {
+    id: 'rule_a',
+    narrative: 'Approved narrative for rule_a',
+    policyClass: 'security' as const,
+    level: 0,
+    onHit: 'deny' as const,
+    enforcement: 'runtime' as const,
+  },
+  {
+    id: 'rule_b',
+    narrative: 'Approved narrative for rule_b',
+    policyClass: 'engineering' as const,
+    level: 1,
+    onHit: 'confirm' as const,
+    enforcement: 'runtime' as const,
+  },
+];
+
+test('matched rule guidance is optional, copied, frozen and survives JSON transport', () => {
+  const source = RULE_GUIDANCE.map((entry) => ({ ...entry }));
+  const projection = buildReviewProjection(
+    makeProjectionInput({ matchedRulesContext: source }),
+  );
+  source[0]!.level = 9;
+
+  assert.equal(projection.matchedRulesContext?.[0]?.level, 0);
+  assert.ok(Object.isFrozen(projection.matchedRulesContext));
+  assert.ok(Object.isFrozen(projection.matchedRulesContext?.[0]));
+  assert.ok(isReviewProjection(JSON.parse(JSON.stringify(projection))));
+  assert.ok(
+    !Object.hasOwn(buildReviewProjection(makeProjectionInput()), 'matchedRulesContext'),
+  );
+});
+
+test('both projection boundaries reject malformed matched rule guidance', () => {
+  const first = buildReviewProjection(makeProjectionInput());
+  const valid = RULE_GUIDANCE[0]!;
+  const malformed: unknown[] = [
+    undefined,
+    null,
+    {},
+    [],
+    'guidance',
+    [{ ...valid, extra: 'payload' }],
+    [{ ...valid, policyClass: 'compliance' }],
+    [{ ...valid, onHit: 'allow' }],
+    [{ ...valid, enforcement: 'kernel' }],
+    [{ ...valid, level: -1 }],
+    [{ ...valid, level: 1.5 }],
+    [{ ...valid, narrative: 'secret\0payload' }],
+    [{ ...valid, narrative: 'secret '.repeat(400) }],
+    [{ ...valid, id: '/etc/passwd' }],
+    [valid, { ...valid }],
+  ];
+
+  for (const matchedRulesContext of malformed) {
+    assert.throws(
+      () => buildReviewProjection({ ...makeProjectionInput(), matchedRulesContext }),
+      isErrorCode('invalid_input'),
+    );
+    assert.equal(isReviewProjection({ ...first, matchedRulesContext }), false);
+  }
+});
+
+test('oversized rule guidance is rejected instead of truncated', () => {
+  const narrative = 'x'.repeat(2_048);
+  const matchedRulesContext = Array.from({ length: 5 }, (_value, index) => ({
+    id: `rule_${index}`,
+    narrative,
+    policyClass: 'engineering' as const,
+    level: 1,
+    onHit: 'confirm' as const,
+    enforcement: 'runtime' as const,
+  }));
+  assert.throws(
+    () => buildReviewProjection(makeProjectionInput({ matchedRulesContext })),
+    isErrorCode('oversized'),
+  );
+});

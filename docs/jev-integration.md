@@ -81,7 +81,7 @@ Every pass condition is checked by trusted code, not by the model:
 - egress is `allowed` on both the frame and the review policy;
 - the target is inside the workspace and under a `declared_scope` prefix;
 - `requirementMatch` is `match`;
-- `riskScore <= policy.maxRisk` and `confidence >= policy.minConfidence`;
+- adjusted `risk <= policy.maxRisk` and adjusted `confidence >= policy.minConfidence`;
 - model, question version (`jev-questions/v3`) and `policyDigest` match the
   bound policy;
 - calibration is valid and bound to the same model, question version and
@@ -129,8 +129,18 @@ and policy denials do not count as failed executions.
 
 A first call carries no retry context. The agent cannot supply it in
 `preCall`; that input stays `{callId, action: {tool, operation, target}}`. A
-retry never bypasses hard rules, gets a risk discount, or reuses a grant.
-Rule narratives remain local; only matched rule IDs are sent.
+retry never bypasses hard rules or reuses a grant.
+
+Matched rules also contribute bounded `state.context.matchedRulesContext`
+entries containing `id`, `narrative`, `policyClass`, `level`, `onHit`, and
+`enforcement`; a no-match review omits this field. After the provider returns,
+trusted reviewer code adds 0.3 to risk when any security rule matched. An
+engineering rule combined with 2–5 prior timeout/network failures subtracts
+0.2 from risk. More than five non-transient failures subtract 0.2 from
+confidence. Values are clamped to `[0,1]`; the adjusted values are audited and
+checked against policy thresholds. A level-0 deny entry returns
+`baseline_violation`; the harness still sends every deterministic deny straight
+to the deterministic denial path without calling Jev.
 
 **Upgrade:** the risk question changed in `jev-questions/v3`. A v2 policy or
 calibration leaves managed `confirm` stopped. Before enabling v3, calibrate the

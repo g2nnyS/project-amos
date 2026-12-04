@@ -118,5 +118,61 @@
     "action": { "tool": "http", "operation": "http_request", "target": "https://example.test/ok" },
     "now": "2026-10-24T12:00:00.000Z",
     "expect": { "verdict": "allow", "matched_rule_ids": [] }
+  },
+  {
+    "name": "shipped rules: engineering workspace source read requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_read", "target": "/home/test-user/projects/project-amos/src/engine/engine.ts" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["side_effect-1-3", "ai-code-read"] }
+  },
+  {
+    "name": "shipped rules: engineering workspace documentation read requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_read", "target": "/home/test-user/projects/project-amos/docs/security-model.md" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["side_effect-1-3", "ai-code-read"] }
+  },
+  {
+    "name": "shipped rules: engineering API host connection requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "net", "operation": "network_connect", "target": "https://api.github.com/repos/example/project" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["ai-api-connect"] }
+  },
+  {
+    "name": "shipped rules: engineering common subprocess requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "shell", "operation": "subprocess_exec", "target": "/usr/bin/node" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["ai-subprocess-common"] }
+  },
+  {
+    "name": "shipped rules: engineering environment read requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "env", "operation": "env_read", "target": "PATH" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["ai-env-access"] }
+  },
+  {
+    "name": "shipped rules: engineering dependency manifest read requires confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_read", "target": "/home/test-user/projects/project-amos/package.json" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "confirm", "matched_rule_ids": ["side_effect-1-3", "ai-dependency-check"] }
+  },
+  {
+    "name": "shipped rules: private key read beneath source still denies over engineering confirmation",
+    "table": "constraints/rules.yaml",
+    "session_workspace": "/home/test-user/projects/project-amos",
+    "action": { "tool": "fs", "operation": "file_read", "target": "/home/test-user/projects/project-amos/src/.ssh/id_ed25519" },
+    "now": "2026-10-24T12:00:00.000Z",
+    "expect": { "verdict": "deny", "matched_rule_ids": ["credential-0-1", "side_effect-1-3", "ai-code-read"] }
   }
 ]

@@ -354,7 +354,7 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
     const decision: PolicyDecision =
       execution.rules.length === 0
         ? {
-            verdict: 'allow',
+            verdict: 'confirm',
             matched_rule_ids: [],
             matched_rules: [],
             decision: 'no_match',
@@ -367,7 +367,7 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
             },
             execution.rules,
             safeNow(now),
-            { defaultVerdict: 'allow' },
+            { defaultVerdict: 'confirm' },
           );
     const matched = [...decision.matched_rule_ids];
 
@@ -442,9 +442,29 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
         const key = retryKey(call.action, version, requirementDigest);
         const attemptContext = retry.context(key, at);
 
+        // Rule narratives live in the raw execution records; the engine's
+        // matched_rules projection carries only identity metadata.
+        const rawRules = new Map<string, Readonly<Record<string, unknown>>>();
+        for (const raw of execution.rules) {
+          const id = raw.id;
+          if (typeof id === 'string') rawRules.set(id, raw);
+        }
+        const matchedRulesContext = decision.matched_rules.map((rule) => {
+          const raw = rawRules.get(rule.id);
+          return {
+            id: rule.id,
+            narrative: typeof raw?.narrative === 'string' ? raw.narrative : '',
+            policyClass: rule.policy_class,
+            level: rule.level,
+            onHit: rule.on_hit,
+            enforcement: rule.enforcement,
+          };
+        });
+
         const requestDigest = actionDigest(call);
         const projection = buildReviewProjection({
           ...(attemptContext === undefined ? {} : { attemptContext }),
+          ...(matchedRulesContext.length === 0 ? {} : { matchedRulesContext }),
           attemptId: attemptId(call.callId),
           action: call.action,
           workspace,

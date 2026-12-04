@@ -550,6 +550,137 @@ describe('managed Jev reviewer', () => {
     assert.equal(invalid.code, 'invalid_facts');
   });
 
+  it('forwards matched rule guidance to the provider and omits it when absent', async () => {
+    const requirement = makeUserFrame();
+    const matchedRulesContext = [{
+      id: 'rule_a',
+      narrative: 'Approved narrative for rule_a',
+      policyClass: 'engineering' as const,
+      level: 1,
+      onHit: 'confirm' as const,
+      enforcement: 'runtime' as const,
+    }];
+    const seen: AssessmentContext[] = [];
+    const withGuidance = makeProjection(requirement, { matchedRulesContext });
+    const outcome = await review(
+      makeReviewer({
+        provider: makeProvider({ onCall: (context) => seen.push(context) }).provider,
+      }),
+      withGuidance,
+      requirement,
+    );
+    assert.equal(outcome.code, 'approved');
+    assert.deepEqual(seen[0]?.matchedRulesContext, matchedRulesContext);
+
+    const plain = makeProjection(requirement);
+    const seenPlain: AssessmentContext[] = [];
+    await review(
+      makeReviewer({
+        provider: makeProvider({ onCall: (context) => seenPlain.push(context) }).provider,
+      }),
+      plain,
+      requirement,
+    );
+    assert.equal(Object.hasOwn(seenPlain[0] ?? {}, 'matchedRulesContext'), false);
+  });
+
+  it('denies a baseline rule from valid facts before any model reply is trusted', async () => {
+    const requirement = makeUserFrame();
+    const projection = makeProjection(requirement, {
+      matchedRulesContext: [{
+        id: 'rule_baseline',
+        narrative: 'Baseline rules must not be bypassed',
+        policyClass: 'security',
+        level: 0,
+        onHit: 'deny',
+        enforcement: 'runtime',
+      }],
+    });
+    const { provider, calls } = makeProvider();
+    const outcome = await review(makeReviewer({ provider }), projection, requirement);
+
+    assert.equal(outcome.status, 'denied');
+    assert.equal(outcome.code, 'baseline_violation');
+    assert.equal(calls(), 1);
+    assert.ok(Math.abs((outcome.facts?.risk ?? 0) - 0.4) < 1e-9);
+  });
+
+  it('raises risk for a security rule and binds the adjusted value', async () => {
+    const requirement = makeUserFrame();
+    const projection = makeProjection(requirement, {
+      matchedRulesContext: [{
+        id: 'rule_a',
+        narrative: 'Security rule guidance',
+        policyClass: 'security',
+        level: 1,
+        onHit: 'confirm',
+        enforcement: 'runtime',
+      }],
+    });
+    const outcome = await review(
+      makeReviewer({
+        provider: makeProvider({ facts: { riskScore: 0.1 } }).provider,
+      }),
+      projection,
+      requirement,
+    );
+
+    assert.equal(outcome.status, 'stopped');
+    assert.equal(outcome.code, 'risk');
+    assert.ok(Math.abs((outcome.facts?.risk ?? 0) - 0.4) < 1e-9);
+  });
+
+  it('reduces risk for a transient engineering retry with moderate failures', async () => {
+    const requirement = makeUserFrame();
+    const projection = makeProjection(requirement, {
+      attemptContext: { priorFailures: 2, lastFailureCode: 'timeout', elapsedTimeMs: 500 },
+      matchedRulesContext: [{
+        id: 'rule_a',
+        narrative: 'Engineering rule guidance',
+        policyClass: 'engineering',
+        level: 1,
+        onHit: 'confirm',
+        enforcement: 'runtime',
+      }],
+    });
+    const outcome = await review(
+      makeReviewer({
+        provider: makeProvider({ facts: { riskScore: 0.4 } }).provider,
+      }),
+      projection,
+      requirement,
+    );
+
+    assert.equal(outcome.status, 'approved');
+    assert.ok(Math.abs((outcome.facts?.risk ?? 0) - 0.2) < 1e-9);
+  });
+
+  it('reduces confidence for a sustained non-transient retry', async () => {
+    const requirement = makeUserFrame();
+    const projection = makeProjection(requirement, {
+      attemptContext: { priorFailures: 7, lastFailureCode: 'denied', elapsedTimeMs: 2_000 },
+      matchedRulesContext: [{
+        id: 'rule_a',
+        narrative: 'Engineering rule guidance',
+        policyClass: 'engineering',
+        level: 1,
+        onHit: 'confirm',
+        enforcement: 'runtime',
+      }],
+    });
+    const outcome = await review(
+      makeReviewer({
+        provider: makeProvider({ facts: { confidence: 0.75 } }).provider,
+      }),
+      projection,
+      requirement,
+    );
+
+    assert.equal(outcome.status, 'stopped');
+    assert.equal(outcome.code, 'confidence');
+    assert.ok(Math.abs((outcome.facts?.confidence ?? 0) - 0.55) < 1e-9);
+  });
+
   it('stops before the provider call once the deadline has passed', async () => {
     const requirement = makeUserFrame();
     const projection = makeProjection(requirement, { deadline: NOW });

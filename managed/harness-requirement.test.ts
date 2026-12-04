@@ -33,6 +33,7 @@ import {
   type RequirementFrame,
 } from '../decision/requirement.ts';
 import type { ManagedReviewFacts, ManagedSemanticReviewer } from '../review/jev-reviewer.ts';
+import type { ReviewProjection } from '../review/projection.ts';
 import { createHarnessGate } from './harness.ts';
 import type { HarnessRequirementState } from './harness.ts';
 
@@ -293,6 +294,61 @@ describe('managed confirm requirement binding', () => {
     assert.equal(review.confidence, 0.9);
     assert.equal(typeof review.grantId, 'string');
     assert.equal(JSON.stringify(entries).includes(requirement.text), false);
+    gate.close();
+  });
+
+  test('populates matched rule guidance from the matched rule and its narrative', async () => {
+    const fixture = createFixture();
+    const requirement = frame();
+    const seen: Array<ReviewProjection['matchedRulesContext']> = [];
+    const reviewer = makeReviewer(requirement, {
+      onReview({ projection }) {
+        seen.push(projection.matchedRulesContext);
+      },
+    });
+    const gate = createHarnessGate(
+      gateOptions(fixture, ready(requirement), reviewer),
+    );
+
+    const result = await gate.preCall(call(fixture, 'call_rules'));
+
+    assert.equal(result.code, 'approved');
+    assert.deepEqual(seen, [[{
+      id: 'confirm-write',
+      narrative: 'Approved narrative for confirm-write',
+      policyClass: 'security',
+      level: 1,
+      onHit: 'confirm',
+      enforcement: 'runtime',
+    }]]);
+    gate.close();
+  });
+
+  test('omits matched rule guidance when no rule matched', async () => {
+    const fixture = createFixture();
+    const requirement = frame();
+    let guidance: ReviewProjection['matchedRulesContext'] | 'unset' = 'unset';
+    const reviewer = makeReviewer(requirement, {
+      onReview({ projection }) {
+        guidance = projection.matchedRulesContext;
+      },
+    });
+    const gate = createHarnessGate(
+      gateOptions(fixture, ready(requirement), reviewer),
+    );
+
+    const result = await gate.preCall({
+      callId: 'call_unmatched',
+      action: {
+        tool: 'write',
+        operation: 'file_write',
+        target: join(fixture.workspace, 'src/other.ts'),
+      },
+    });
+
+    assert.equal(result.code, 'approved');
+    assert.equal(guidance, undefined);
+    assert.equal(reviewer.calls, 1);
     gate.close();
   });
 

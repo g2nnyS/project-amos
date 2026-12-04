@@ -34,7 +34,7 @@ export interface PolicyDecision {
 }
 
 export interface EvaluationOptions {
-  defaultVerdict?: 'allow' | 'deny';
+  defaultVerdict?: 'allow' | 'deny' | 'confirm';
 }
 
 interface Action {
@@ -156,7 +156,7 @@ function errorDecision(): PolicyDecision {
   };
 }
 
-function validateOptions(value: unknown): 'allow' | 'deny' {
+function validateOptions(value: unknown): 'allow' | 'deny' | 'confirm' {
   if (value === undefined) {
     return 'allow';
   }
@@ -168,8 +168,8 @@ function validateOptions(value: unknown): 'allow' | 'deny' {
   if (defaultVerdict === undefined) {
     return 'allow';
   }
-  if (defaultVerdict !== 'allow' && defaultVerdict !== 'deny') {
-    throw new Error('defaultVerdict must be allow or deny');
+  if (defaultVerdict !== 'allow' && defaultVerdict !== 'deny' && defaultVerdict !== 'confirm') {
+    throw new Error('defaultVerdict must be allow, deny or confirm');
   }
   return defaultVerdict;
 }
@@ -178,7 +178,7 @@ function evaluateInternal(
   action: unknown,
   table: unknown,
   now: number,
-  defaultVerdict: 'allow' | 'deny',
+  defaultVerdict: 'allow' | 'deny' | 'confirm',
 ): PolicyDecision {
   try {
     if (typeof now !== 'number' || !Number.isFinite(now)) {

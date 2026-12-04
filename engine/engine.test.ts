@@ -696,7 +696,7 @@ test('real constraints/rules.yaml matches the frozen G0 vocabulary and metadata'
   const rules = loaded.snapshot.table as unknown as Array<Record<string, unknown>>;
 
   assert.ok(Array.isArray(rules));
-  assert.equal(rules.length, 21);
+  assert.equal(rules.length, 26);
 
   for (const rule of rules) {
     for (const field of [
@@ -731,19 +731,22 @@ test('real constraints/rules.yaml matches the frozen G0 vocabulary and metadata'
 
   const deterministic = rules.filter((rule) => rule.expressivity === 'deterministic');
   const advisory = rules.filter((rule) => rule.expressivity === 'advisory_only');
-  assert.equal(deterministic.length, 6);
+  assert.equal(deterministic.length, 11);
   assert.equal(advisory.length, 15);
 
   const security = rules.filter((rule) => rule.policy_class === 'security');
   const engineering = rules.filter((rule) => rule.policy_class === 'engineering');
   assert.equal(security.length, 9);
-  assert.equal(engineering.length, 12);
+  assert.equal(engineering.length, 17);
 
   for (const rule of deterministic) {
     assert.ok(Array.isArray(rule.predicate));
     assert.ok((rule.predicate as unknown[]).length > 0);
-    assert.equal(rule.policy_class, 'security');
     assert.equal(rule.enforcement, 'runtime');
+    assert.ok(
+      rule.policy_class === 'security' || rule.policy_class === 'engineering',
+      `${String(rule.id)} has unknown policy_class`,
+    );
   }
   for (const rule of security.filter((rule) => rule.expressivity === 'advisory_only')) {
     assert.equal(rule.predicate, null);
@@ -753,6 +756,11 @@ test('real constraints/rules.yaml matches the frozen G0 vocabulary and metadata'
   assert.deepEqual(
     engineering.map((rule) => rule.id).sort(),
     [
+      'ai-api-connect',
+      'ai-code-read',
+      'ai-dependency-check',
+      'ai-env-access',
+      'ai-subprocess-common',
       'engineering-2-1',
       'engineering-2-10',
       'engineering-2-11',
@@ -767,8 +775,12 @@ test('real constraints/rules.yaml matches the frozen G0 vocabulary and metadata'
       'engineering-2-9',
     ],
   );
-  for (const rule of engineering) {
-    assert.equal(rule.expressivity, 'advisory_only');
+
+  const advisoryEngineering = engineering.filter(
+    (rule) => rule.expressivity === 'advisory_only',
+  );
+  assert.equal(advisoryEngineering.length, 12);
+  for (const rule of advisoryEngineering) {
     assert.equal(rule.enforcement, 'advisory');
     assert.equal(rule.on_hit, 'log');
     assert.equal(rule.level, 2);
@@ -777,6 +789,31 @@ test('real constraints/rules.yaml matches the frozen G0 vocabulary and metadata'
     assert.equal(rule.ttl, null);
     assert.equal(rule.owner, 'human');
     assert.equal(rule.source, null);
+  }
+
+  const runtimeEngineering = engineering.filter(
+    (rule) => rule.expressivity === 'deterministic',
+  );
+  assert.deepEqual(
+    runtimeEngineering.map((rule) => rule.id).sort(),
+    [
+      'ai-api-connect',
+      'ai-code-read',
+      'ai-dependency-check',
+      'ai-env-access',
+      'ai-subprocess-common',
+    ],
+  );
+  for (const rule of runtimeEngineering) {
+    assert.equal(rule.enforcement, 'runtime');
+    assert.equal(rule.on_hit, 'confirm');
+    assert.equal(rule.level, 1);
+    assert.equal(rule.scope, 'session');
+    assert.equal(rule.ttl, null);
+    assert.equal(rule.owner, 'human');
+    assert.equal(rule.source, null);
+    assert.ok(Array.isArray(rule.predicate));
+    assert.ok((rule.predicate as unknown[]).length > 0);
   }
 
   const actualOps = new Set<string>();
@@ -818,6 +855,12 @@ test('evaluatePolicy reports no_match and applies the default verdict', () => {
   });
   assert.deepEqual(evaluatePolicy(action(), table, NOW, { defaultVerdict: 'deny' }), {
     verdict: 'deny',
+    matched_rule_ids: [],
+    matched_rules: [],
+    decision: 'no_match',
+  });
+  assert.deepEqual(evaluatePolicy(action(), table, NOW, { defaultVerdict: 'confirm' }), {
+    verdict: 'confirm',
     matched_rule_ids: [],
     matched_rules: [],
     decision: 'no_match',

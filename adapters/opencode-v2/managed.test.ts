@@ -265,7 +265,10 @@ test('managed deny blocks before execution, writes a journal, and reports runtim
 });
 
 test('managed allow records an executed result on execute.after', async (t) => {
-  const fixture = createFixture([rule('other-write', 'deny', 'src/other.ts')]);
+  const fixture = createFixture([
+    rule('other-write', 'deny', 'src/other.ts'),
+    rule('allow-write', 'log', 'src/allowed.ts'),
+  ]);
   t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
   const plugin = await setup(t, { ...managedOptions(fixture), workspace: fixture.workspace });
   await plugin.call('execute.before', writeEvent(fixture, 'allowed.ts', 'call-2'));
@@ -281,7 +284,10 @@ test('managed allow records an executed result on execute.after', async (t) => {
 });
 
 test('a structured aborted tool event records cancellation without a failure code', async (t) => {
-  const fixture = createFixture([rule('other-write', 'deny', 'src/other.ts')]);
+  const fixture = createFixture([
+    rule('other-write', 'deny', 'src/other.ts'),
+    rule('allow-write', 'log', 'src/cancelled.ts'),
+  ]);
   t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
   const events = eventFeed();
   const plugin = await setup(
@@ -312,7 +318,10 @@ test('a structured aborted tool event records cancellation without a failure cod
 });
 
 test('an execute.after failure is not reclassified by the later tool.execution event', async (t) => {
-  const fixture = createFixture([rule('other-write', 'deny', 'src/other.ts')]);
+  const fixture = createFixture([
+    rule('other-write', 'deny', 'src/other.ts'),
+    rule('allow-write', 'log', 'src/failed.ts'),
+  ]);
   t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
   const events = eventFeed();
   const plugin = await setup(

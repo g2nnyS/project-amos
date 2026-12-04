@@ -16,6 +16,7 @@ import {
   requirementFrameDigest,
   type RequirementFrame,
 } from '../decision/requirement.ts';
+import type { Enforcement, HitVerdict, PolicyClass } from '../engine/engine.ts';
 import { ReviewError } from './errors.ts';
 
 export const REVIEW_REQUEST_FORMAT = 'amos-review-request';
@@ -32,6 +33,16 @@ export interface RetryContext {
   readonly priorFailures: number;
   readonly lastFailureCode: RetryFailureCode;
   readonly elapsedTimeMs: number;
+}
+
+/** Bounded rule guidance forwarded to the reviewer alongside matched rule ids. */
+export interface MatchedRuleContext {
+  readonly id: string;
+  readonly narrative: string;
+  readonly policyClass: PolicyClass;
+  readonly level: number;
+  readonly onHit: HitVerdict;
+  readonly enforcement: Enforcement;
 }
 
 export interface ReviewProjectionInput {
@@ -53,6 +64,7 @@ export interface ReviewProjectionInput {
   readonly questionVersion: string;
   readonly policyDigest: string;
   readonly attemptContext?: RetryContext;
+  readonly matchedRulesContext?: readonly MatchedRuleContext[];
 }
 
 export interface ReviewProjection {
@@ -78,6 +90,7 @@ export interface ReviewProjection {
   readonly questionVersion: string;
   readonly policyDigest: string;
   readonly attemptContext?: RetryContext;
+  readonly matchedRulesContext?: readonly MatchedRuleContext[];
 }
 
 const INPUT_FIELDS = [
@@ -108,6 +121,19 @@ const VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}$/;
 const DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/;
 const MAX_PATH_CHARACTERS = 4_096;
 const MAX_RULE_IDS = 128;
+const MAX_NARRATIVE_CHARACTERS = 2_048;
+const MAX_RULE_LEVEL = 255;
+const MATCHED_RULE_CONTEXT_FIELDS = [
+  'id',
+  'narrative',
+  'policyClass',
+  'level',
+  'onHit',
+  'enforcement',
+] as const;
+const POLICY_CLASSES: readonly PolicyClass[] = ['security', 'engineering'];
+const HIT_VERDICTS: readonly HitVerdict[] = ['deny', 'confirm', 'log'];
+const ENFORCEMENTS: readonly Enforcement[] = ['runtime', 'ci', 'server', 'advisory'];
 export const OUTSIDE_WORKSPACE = '[outside-workspace]';
 
 /**
@@ -119,7 +145,12 @@ export const OUTSIDE_WORKSPACE = '[outside-workspace]';
 export function buildReviewProjection(input: unknown): ReviewProjection {
   const record = readRecord(input);
   const hasRetry = Object.hasOwn(record, 'attemptContext');
-  assertExactFields(record, hasRetry ? [...INPUT_FIELDS, 'attemptContext'] : INPUT_FIELDS);
+  const hasMatchedRules = Object.hasOwn(record, 'matchedRulesContext');
+  assertExactFields(record, [
+    ...INPUT_FIELDS,
+    ...(hasRetry ? ['attemptContext'] : []),
+    ...(hasMatchedRules ? ['matchedRulesContext'] : []),
+  ]);
 
   const attemptId = readId(record.attemptId);
   const action = readAction(record.action);
@@ -162,6 +193,9 @@ export function buildReviewProjection(input: unknown): ReviewProjection {
     target,
     requestDigest,
     matchedRuleIds,
+    ...(hasMatchedRules
+      ? { matchedRulesContext: readMatchedRulesContext(record.matchedRulesContext) }
+      : {}),
     projectId,
     sessionId,
     epoch,
@@ -215,6 +249,61 @@ export function readRetryContext(value: unknown): RetryContext {
     throw new ReviewError('invalid_input');
   }
   return Object.freeze({ priorFailures, lastFailureCode, elapsedTimeMs });
+}
+
+/**
+ * Validate optional matched-rule guidance and return a frozen copy.
+ *
+ * Each entry must carry exactly the six bounded fields. Narratives are bounded
+ * text rather than free-form payloads, and unknown fields, invalid enums,
+ * out-of-range levels, duplicate ids or an empty list are rejected so callers
+ * cannot smuggle content through this surface.
+ */
+export function readMatchedRulesContext(
+  value: unknown,
+): readonly MatchedRuleContext[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_RULE_IDS) {
+    throw new ReviewError('invalid_input');
+  }
+  const seen = new Set<string>();
+  const entries: MatchedRuleContext[] = [];
+  for (const item of value) {
+    const record = readRecord(item);
+    assertExactFields(record, MATCHED_RULE_CONTEXT_FIELDS);
+    const id = readId(record.id);
+    if (seen.has(id)) {
+      throw new ReviewError('invalid_input');
+    }
+    seen.add(id);
+    const narrative = readBoundedText(
+      record.narrative,
+      MAX_NARRATIVE_CHARACTERS,
+      true,
+    );
+    const policyClass = POLICY_CLASSES.find(
+      candidate => candidate === record.policyClass,
+    );
+    const onHit = HIT_VERDICTS.find(candidate => candidate === record.onHit);
+    const enforcement = ENFORCEMENTS.find(
+      candidate => candidate === record.enforcement,
+    );
+    const level = record.level;
+    if (
+      policyClass === undefined ||
+      onHit === undefined ||
+      enforcement === undefined ||
+      typeof level !== 'number' ||
+      !Number.isSafeInteger(level) ||
+      level < 0 ||
+      level > MAX_RULE_LEVEL
+    ) {
+      throw new ReviewError('invalid_input');
+    }
+    entries.push(
+      Object.freeze({ id, narrative, policyClass, level, onHit, enforcement }),
+    );
+  }
+  return Object.freeze(entries);
 }
 
 function assertExactFields(
@@ -447,6 +536,14 @@ export function isReviewProjection(
     allowed.add('attemptContext');
     try {
       readRetryContext(record.attemptContext);
+    } catch {
+      return false;
+    }
+  }
+  if ('matchedRulesContext' in record) {
+    allowed.add('matchedRulesContext');
+    try {
+      readMatchedRulesContext(record.matchedRulesContext);
     } catch {
       return false;
     }

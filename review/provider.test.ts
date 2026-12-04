@@ -155,6 +155,107 @@ test('HTTP provider carries bounded retry facts and omits them when absent', asy
   }
 });
 
+test('HTTP provider carries matched rule guidance and rejects malformed entries', async () => {
+  const bodies: string[] = [];
+  let requests = 0;
+  const stub = await startStub(async (request, response) => {
+    requests += 1;
+    bodies.push(await readBody(request));
+    response.end(JSON.stringify(makeFacts()));
+  });
+
+  try {
+    const provider = createHttpReviewProvider({
+      endpoint: stub.endpoint,
+      model: MODEL,
+      apiKeyEnv: 'REVIEW_TEST_API_KEY_UNSET',
+    });
+    const matchedRulesContext = [{
+      id: 'rule_a',
+      narrative: 'Approved narrative for rule_a',
+      policyClass: 'security' as const,
+      level: 1,
+      onHit: 'confirm' as const,
+      enforcement: 'runtime' as const,
+    }];
+    await provider.review(
+      {
+        model: MODEL,
+        questionVersion: QUESTION_VERSION,
+        projection: buildReviewProjection(
+          makeProjectionInput({ matchedRulesContext }),
+        ),
+        timeoutMs: 2_000,
+      },
+      new AbortController().signal,
+    );
+
+    const sent = (
+      JSON.parse(bodies[0]!) as { projection: Record<string, unknown> }
+    ).projection;
+    assert.deepEqual(sent.matchedRulesContext, matchedRulesContext);
+    assert.ok(!bodies[0]!.includes('/ws'));
+
+    const projection = buildReviewProjection(makeProjectionInput());
+    const valid = matchedRulesContext[0]!;
+    for (const candidate of [
+      [],
+      [{ ...valid, extra: 'payload' }],
+      [{ ...valid, onHit: 'allow' }],
+      [{ ...valid, narrative: 'secret '.repeat(400) }],
+    ]) {
+      await assert.rejects(
+        provider.review(
+          {
+            model: MODEL,
+            questionVersion: QUESTION_VERSION,
+            projection: {
+              ...projection,
+              matchedRulesContext: candidate,
+            } as unknown as typeof projection,
+            timeoutMs: 2_000,
+          },
+          new AbortController().signal,
+        ),
+        (error: unknown) =>
+          error instanceof ReviewError && error.code === 'invalid_request',
+      );
+    }
+
+    // A getter that turns hostile after the first read cannot swap guidance
+    // into the copied payload: the copied list is validated again.
+    let reads = 0;
+    const hostile = { ...projection } as Record<string, unknown>;
+    Object.defineProperty(hostile, 'matchedRulesContext', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        reads += 1;
+        return reads === 1
+          ? matchedRulesContext
+          : [{ ...valid, extra: 'payload' }];
+      },
+    });
+    await assert.rejects(
+      provider.review(
+        {
+          model: MODEL,
+          questionVersion: QUESTION_VERSION,
+          projection: hostile as unknown as typeof projection,
+          timeoutMs: 2_000,
+        },
+        new AbortController().signal,
+      ),
+      (error: unknown) =>
+        error instanceof ReviewError && error.code === 'invalid_request',
+    );
+    assert.ok(reads >= 2);
+    assert.equal(requests, 1);
+  } finally {
+    await stopStub(stub);
+  }
+});
+
 test('HTTP provider rejects malformed retry facts before any egress', async () => {
   let requests = 0;
   const stub = await startStub(async (_request, response) => {
