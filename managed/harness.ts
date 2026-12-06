@@ -268,24 +268,25 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
               calibrationDigest: binding.facts.calibrationDigest,
               grantId: binding.grantId,
               grantNonce: binding.grantNonce,
-              ...(binding.facts.appliedRules === undefined
-                ? {}
-                : {
-                    appliedRules: binding.facts.appliedRules.map(rule => ({
-                      ruleId: rule.ruleId,
-                      action: rule.action,
-                      code: rule.code,
-                    })),
-                  }),
-              ...(binding.facts.adjustments === undefined
-                ? {}
-                : {
-                    adjustments: {
-                      riskAdjustment: binding.facts.adjustments.riskAdjustment,
-                      confidenceAdjustment:
-                        binding.facts.adjustments.confidenceAdjustment,
-                    },
-                  }),
+              // Reserved for future rule evaluation audit
+              // ...(binding.facts.appliedRules === undefined
+              //   ? {}
+              //   : {
+              //       appliedRules: binding.facts.appliedRules.map(rule => ({
+              //         ruleId: rule.ruleId,
+              //         action: rule.action,
+              //         code: rule.code,
+              //       })),
+              //     }),
+              // ...(binding.facts.adjustments === undefined
+              //   ? {}
+              //   : {
+              //       adjustments: {
+              //         riskAdjustment: binding.facts.adjustments.riskAdjustment,
+              //         confidenceAdjustment:
+              //           binding.facts.adjustments.confidenceAdjustment,
+              //       },
+              //     }),
             },
           }),
     };

@@ -15,12 +15,6 @@
 
 import { JEV_QUESTION_SET_VERSION } from '../decision/jev.ts';
 import {
-  evaluateJevRules,
-  type JevAppliedRule,
-  type JevRuleAdjustments,
-  type JevRuleCode,
-} from '../decision/jev-decision-rules.ts';
-import {
   isRequirementFrame,
   requirementFrameDigest,
   type RequirementFrame,
@@ -46,8 +40,11 @@ export type JevReviewCode =
   | 'question_version_binding'
   | 'model_binding'
   | 'requirement_digest_binding'
-  | JevRuleCode
+  | 'baseline_violation'
   | 'invalid_facts'
+  | 'mismatch'
+  | 'partial'
+  | 'unclear'
   | 'requires_review'
   | 'risk'
   | 'confidence'
@@ -70,9 +67,10 @@ export interface ManagedReviewFacts {
   readonly confidence: number;
   readonly calibrationVersion: 1;
   readonly calibrationDigest: string;
-  /** Structured audit trail only: no narrative, reply or target text. */
-  readonly appliedRules?: readonly JevAppliedRule[];
-  readonly adjustments?: JevRuleAdjustments;
+  /** Reserved: may be populated by future rule evaluation. */
+  readonly appliedRules?: unknown[];
+  /** Reserved: may be populated by future rule evaluation. */
+  readonly adjustments?: unknown;
 }
 
 export interface ManagedReviewRequest {
@@ -197,10 +195,10 @@ export function createJevManagedReviewer(
         return rejected('stopped', 'egress_denied');
       }
       if (projection.target === null || projection.target === OUTSIDE_WORKSPACE) {
-        return rejected('denied', 'out_of_scope');
+        return rejected('stopped', 'out_of_scope');
       }
       if (!withinDeclaredScope(requirement.declared_scope, projection.target)) {
-        return rejected('denied', 'out_of_scope');
+        return rejected('stopped', 'out_of_scope');
       }
 
       const calibrationEvidence = options.calibration;
@@ -264,7 +262,6 @@ export function createJevManagedReviewer(
                     level: rule.level,
                     onHit: rule.onHit,
                     enforcement: rule.enforcement,
-                    ...(rule.jevGuidance === undefined ? {} : { jevGuidance: rule.jevGuidance }),
                   })),
                 }),
               },
@@ -307,22 +304,41 @@ export function createJevManagedReviewer(
           return rejected('stopped', 'invalid_facts');
         }
 
-        // Ordered rule evaluation. Raw standard thresholds are checked against
-        // the provider values; pattern adjustments are applied only to the
-        // values later compared with configured policy thresholds. A hard
-        // level-0 deny guidance entry is handled before any standard stop.
-        const ruleEvaluation = evaluateJevRules(
-          {
-            requirementMatch: read.requirementMatch,
-            sensitiveArea: read.sensitiveArea,
-            riskScore: read.risk,
-            confidence: read.confidence,
-          },
-          projection,
-        );
+        // Deterministic calibration on top of the provider's facts. Rule
+        // guidance can raise risk for security rules and lower risk for a
+        // transient engineering retry; sustained non-transient retries lower
+        // confidence. The adjusted values are the ones bound and audited.
+        const matchedRules = projection.matchedRulesContext ?? [];
+        const retry = projection.attemptContext;
+        const temporaryFailure =
+          retry !== undefined &&
+          (retry.lastFailureCode === 'timeout' ||
+            retry.lastFailureCode === 'network_error');
 
-        const risk = clampUnit(read.risk + ruleEvaluation.adjustments.riskAdjustment);
-        const confidence = clampUnit(read.confidence + ruleEvaluation.adjustments.confidenceAdjustment);
+        let risk = read.risk;
+        if (matchedRules.some((rule) => rule.policyClass === 'security')) {
+          risk += 0.3;
+        }
+        if (
+          temporaryFailure &&
+          retry !== undefined &&
+          retry.priorFailures >= 2 &&
+          retry.priorFailures <= 5 &&
+          matchedRules.some((rule) => rule.policyClass === 'engineering')
+        ) {
+          risk -= 0.2;
+        }
+        risk = clampUnit(risk);
+
+        let confidence = read.confidence;
+        if (
+          retry !== undefined &&
+          retry.priorFailures > 5 &&
+          !temporaryFailure
+        ) {
+          confidence -= 0.2;
+        }
+        confidence = clampUnit(confidence);
 
         const bound: ManagedReviewFacts = Object.freeze({
           model: read.model,
@@ -335,36 +351,38 @@ export function createJevManagedReviewer(
           confidence,
           calibrationVersion: 1,
           calibrationDigest: calibrationEvidence.caseSetDigest,
-          appliedRules: ruleEvaluation.appliedRules,
-          adjustments: ruleEvaluation.adjustments,
         });
 
+        if (
+          matchedRules.some(
+            (rule) => rule.level === 0 && rule.onHit === 'deny',
+          )
+        ) {
+          return { status: 'denied', code: 'baseline_violation', facts: bound };
+        }
         if (read.model !== policy.model) {
           return { status: 'stopped', code: 'model_binding', facts: bound };
         }
         if (read.requirementFrameDigest !== requirementDigest) {
           return { status: 'stopped', code: 'requirement_digest_binding', facts: bound };
         }
-        if (ruleEvaluation.denied) {
-          return {
-            status: 'denied',
-            code: ruleEvaluation.denyingRule?.code ?? 'baseline_requirement_mismatch',
-            facts: bound,
-          };
+        if (read.requirementMatch === 'mismatch') {
+          return { status: 'denied', code: 'mismatch', facts: bound };
         }
-        if (ruleEvaluation.stopped) {
-          return {
-            status: 'stopped',
-            code: ruleEvaluation.stoppingRule?.code ?? 'rule_low_confidence',
-            facts: bound,
-          };
+        if (read.requirementMatch === 'partial') {
+          return { status: 'stopped', code: 'partial', facts: bound };
         }
-
+        if (read.requirementMatch === 'unclear') {
+          return { status: 'stopped', code: 'unclear', facts: bound };
+        }
+        if (read.requiresReview) {
+          return { status: 'stopped', code: 'requires_review', facts: bound };
+        }
         // Apply stricter guidance thresholds from matched rules if present.
         let effectiveMaxRisk = policy.maxRisk;
         let effectiveMinConfidence = policy.minConfidence;
-        if (projection.matchedRulesContext !== undefined) {
-          for (const rule of projection.matchedRulesContext) {
+        if (matchedRules.length > 0) {
+          for (const rule of matchedRules) {
             if (rule.jevGuidance === undefined) continue;
             // Take the strictest threshold across all matched rule guidance.
             effectiveMaxRisk = Math.min(effectiveMaxRisk, rule.jevGuidance.maxRisk);
@@ -372,9 +390,6 @@ export function createJevManagedReviewer(
           }
         }
 
-        if (read.requiresReview) {
-          return { status: 'stopped', code: 'requires_review', facts: bound };
-        }
         if (risk > effectiveMaxRisk) {
           return { status: 'stopped', code: 'risk', facts: bound };
         }
@@ -417,7 +432,6 @@ interface ReadFacts {
   readonly requirementMatch: 'match' | 'partial' | 'mismatch' | 'unclear';
   readonly risk: number;
   readonly confidence: number;
-  readonly sensitiveArea: boolean;
   readonly model: string;
   readonly requirementFrameDigest: string;
   readonly requiresReview: boolean;
@@ -446,7 +460,6 @@ function readFacts(value: unknown): ReadFacts | null {
     typeof record.model !== 'string' ||
     record.model.length === 0 ||
     typeof record.requirementFrameDigest !== 'string' ||
-    typeof record.sensitiveArea !== 'boolean' ||
     typeof record.requiresReview !== 'boolean'
   ) {
     return null;
@@ -455,7 +468,6 @@ function readFacts(value: unknown): ReadFacts | null {
     requirementMatch,
     risk,
     confidence,
-    sensitiveArea: record.sensitiveArea,
     model: record.model,
     requirementFrameDigest: record.requirementFrameDigest,
     requiresReview: record.requiresReview,
