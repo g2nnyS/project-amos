@@ -138,14 +138,18 @@ const MAX_RULE_IDS = 128;
 const MAX_NARRATIVE_CHARACTERS = 2_048;
 const MAX_RULE_LEVEL = 255;
 const MAX_RATIONALE_CHARACTERS = 1_024;
-const MATCHED_RULE_CONTEXT_FIELDS = [
+const MATCHED_RULE_CONTEXT_REQUIRED_FIELDS = [
   'id',
   'narrative',
   'policyClass',
   'level',
   'onHit',
   'enforcement',
-  'jevGuidance',
+] as const;
+const MATCHED_RULE_CONTEXT_OPTIONAL_FIELDS = ['jevGuidance'] as const;
+const MATCHED_RULE_CONTEXT_FIELDS = [
+  ...MATCHED_RULE_CONTEXT_REQUIRED_FIELDS,
+  ...MATCHED_RULE_CONTEXT_OPTIONAL_FIELDS,
 ] as const;
 const POLICY_CLASSES: readonly PolicyClass[] = ['security', 'engineering'];
 const HIT_VERDICTS: readonly HitVerdict[] = ['deny', 'confirm', 'log'];
@@ -285,7 +289,18 @@ export function readMatchedRulesContext(
   const entries: MatchedRuleContext[] = [];
   for (const item of value) {
     const record = readRecord(item);
-    assertExactFields(record, MATCHED_RULE_CONTEXT_FIELDS);
+    // Check for unknown fields (but jevGuidance is optional)
+    for (const key of Object.keys(record)) {
+      if (!MATCHED_RULE_CONTEXT_FIELDS.includes(key as any)) {
+        throw new ReviewError('invalid_input');
+      }
+    }
+    // Check all required fields are present
+    for (const key of MATCHED_RULE_CONTEXT_REQUIRED_FIELDS) {
+      if (!Object.hasOwn(record, key)) {
+        throw new ReviewError('invalid_input');
+      }
+    }
     const id = readId(record.id);
     if (seen.has(id)) {
       throw new ReviewError('invalid_input');
