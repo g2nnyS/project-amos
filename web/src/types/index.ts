@@ -1,6 +1,16 @@
-import type { SaveJevSettingsInput } from '../../../control-plane/contracts.ts'
+import type { RuleRecord as ContractRuleRecord, SaveJevSettingsInput } from '../../../control-plane/contracts.ts'
 
 export type * from '../../../control-plane/contracts.ts'
+
+/** Rule record plus the engine's optional Jev reviewer guidance, round-tripped losslessly. */
+export interface RuleRecord extends ContractRuleRecord {
+  readonly jevGuidance?: {
+    readonly riskTolerance: 'low' | 'medium' | 'high'
+    readonly minConfidence: number
+    readonly maxRisk: number
+    readonly rationale: string
+  }
+}
 export type { JevProviderId, JevPublicConfig } from '../../../decision/config.ts'
 export type { ObservationReport, ObservationSourceReport } from '../../../control-plane/observations.ts'
 export type JevSettingsInput = SaveJevSettingsInput

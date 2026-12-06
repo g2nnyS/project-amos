@@ -1219,6 +1219,45 @@ try {
     assert.equal(await evaluate(`new URLSearchParams(location.hash.split('?')[1] || '').get('policyClass')`), 'security')
   })
 
+  await check('rule inspector shows Jev reviewer guidance only for guided rules', async () => {
+    const inspector = '[role="complementary"][aria-label="规则检查器"]'
+    const guidanceBlock = `${inspector} [data-e2e-jev-guidance]`
+    const guided = publishedRules.find((rule) => rule.id === 'credential-0-1')
+    assert.ok(guided?.jevGuidance, 'published seed rule credential-0-1 lost its Jev guidance')
+    await markRuleRow(guided.id)
+    await click('[data-e2e-rule-row]')
+    await waitFor(visible(inspector))
+    await waitFor(`!!document.querySelector(${q(guidanceBlock)})`)
+    const block = await callInPage(`function (selector) {
+      const el = document.querySelector(selector)
+      if (!el) return null
+      const cells = Array.from(el.querySelectorAll('dl > div')).map((row) => ({
+        label: row.querySelector('dt')?.textContent.trim() ?? '',
+        value: row.querySelector('dd')?.textContent.trim() ?? '',
+      }))
+      return { cells, editable: !!el.querySelector('input,textarea,select,[contenteditable="true"]') }
+    }`, [guidanceBlock])
+    assert.ok(block, 'guided rule renders no guidance block')
+    const cells = new Map(block.cells.map((cell) => [cell.label, cell.value]))
+    assert.equal(cells.get('风险容忍度'), '低', 'guidance risk tolerance is not localized')
+    assert.equal(cells.get('最低置信度'), '0.9')
+    assert.equal(cells.get('最高风险'), '0.3')
+    assert.equal(cells.get('理由'), guided.jevGuidance.rationale)
+    assert.equal(block.editable, false, 'guidance block contains editable controls')
+    await screenshot('desktop-rules-inspector-jev-guidance')
+    await key('Escape')
+    await waitFor(`!${visible(inspector)}`)
+    const unguided = securityDenyRules.find((rule) => !rule.jevGuidance)
+    assert.ok(unguided, 'published policy has no security deny rule without Jev guidance')
+    await markRuleRow(unguided.id)
+    await click('[data-e2e-rule-row]')
+    await waitFor(visible(inspector))
+    await waitFor(`document.querySelector(${q(inspector)})?.textContent.includes(${q(unguided.id)})`)
+    assert.equal(await evaluate(`!!document.querySelector(${q(guidanceBlock)})`), false, 'unguided rule renders a guidance block')
+    await key('Escape')
+    await waitFor(`!${visible(inspector)}`)
+  })
+
   await check('mobile rule inspector is accessible and does not cause global overflow', async () => {
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
     const inspector = '[role="dialog"][aria-labelledby="rule-inspector-title"]'

@@ -568,10 +568,16 @@ const zhCN = {
     scopeField: '范围',
     enforcementField: '检查环节',
     ownerField: '负责人',
+    jevGuidance: 'Jev 审查指导',
+    jevRiskTolerance: '风险容忍度',
+    jevMinConfidence: '最低置信度',
+    jevMaxRisk: '最高风险',
+    jevRationale: '理由',
   },
   ruleValues: {
     enforcement: { runtime: '工具调用时', ci: '持续集成', server: '服务端', advisory: '上下文指导' },
     scope: { project: '项目', session: '会话' },
+    riskTolerance: { low: '低', medium: '中', high: '高' },
   },
   ruleForm: {
     title: '规则字段',

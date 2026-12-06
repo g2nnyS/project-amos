@@ -568,10 +568,16 @@ const enUS: Messages = {
     scopeField: 'Scope',
     enforcementField: 'Checkpoint',
     ownerField: 'Owner',
+    jevGuidance: 'Jev reviewer guidance',
+    jevRiskTolerance: 'Risk tolerance',
+    jevMinConfidence: 'Minimum confidence',
+    jevMaxRisk: 'Maximum risk',
+    jevRationale: 'Rationale',
   },
   ruleValues: {
     enforcement: { runtime: 'Tool call', ci: 'Continuous integration', server: 'Server', advisory: 'Context guidance' },
     scope: { project: 'Project', session: 'Session' },
+    riskTolerance: { low: 'Low', medium: 'Medium', high: 'High' },
   },
   ruleForm: {
     title: 'Rule fields',

@@ -92,7 +92,8 @@ function changeKind(a: RuleRecord | undefined, b: RuleRecord | undefined): strin
 const fieldNames: Readonly<Record<string, MessageKey>> = {
   narrative: 'ruleFields.narrative', on_hit: 'rules.columnOnHit', scope: 'ruleFields.scope', enforcement: 'ruleFields.enforcement',
   expressivity: 'ruleFields.expressivity', dimension: 'ruleFields.dimension', level: 'ruleFields.level', policy_class: 'ruleFields.policyClass',
-  owner: 'ruleFields.owner', ttl: 'ruleFields.ttl', predicate: 'ruleFields.predicate', source: 'ruleFields.source', probe: 'ruleFields.probe'
+  owner: 'ruleFields.owner', ttl: 'ruleFields.ttl', predicate: 'ruleFields.predicate', source: 'ruleFields.source', probe: 'ruleFields.probe',
+  jevGuidance: 'ruleFields.jevGuidance'
 }
 function fieldName(key: string): string { const label = fieldNames[key]; return label ? t(label) : key }
 </script>
