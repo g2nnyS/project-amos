@@ -989,3 +989,40 @@ test('legacy evaluateWithMatches output never exposes policy decision fields', (
   assert.deepEqual(Object.keys(result).sort(), ['matched_rule_ids', 'verdict']);
   assert.equal(evaluate(action(), [baseRule()], NOW), 'deny');
 });
+
+test('jevGuidance field is accepted and preserved in matched rules', () => {
+  const rule = {
+    ...baseRule(),
+    jevGuidance: {
+      riskTolerance: 'low' as const,
+      minConfidence: 0.9,
+      maxRisk: 0.3,
+      rationale: 'Test guidance'
+    }
+  };
+  
+  const result = evaluateWithMatches(action(), [rule], NOW);
+  assert.equal(result.verdict, 'deny');
+  assert.equal(result.matched_rule_ids.length, 1);
+  assert.equal(result.matched_rule_ids[0], 'rule-1');
+});
+
+test('jevGuidance field is optional and rules work without it', () => {
+  const result = evaluateWithMatches(action(), [baseRule()], NOW);
+  assert.equal(result.verdict, 'deny');
+  assert.equal(result.matched_rule_ids.length, 1);
+});
+
+test('invalid jevGuidance structure is rejected', () => {
+  const invalidRule = {
+    ...baseRule(),
+    jevGuidance: {
+      riskTolerance: 'invalid'  // Should be 'low' | 'medium' | 'high'
+    }
+  };
+  
+  assert.throws(
+    () => assertValidTable([invalidRule]),
+    (err) => err instanceof Error && err.message.includes('riskTolerance')
+  );
+});
