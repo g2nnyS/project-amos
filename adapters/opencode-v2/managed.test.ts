@@ -10,7 +10,10 @@ import {
   project as projectInput,
 } from '../../activation/test-support.ts';
 import type { VersionedRule } from '../../activation/types.ts';
-import { createOpenCodeV2Plugin } from './index.ts';
+import { JEV_QUESTION_SET_VERSION } from '../../decision/jev.ts';
+import { requirementFrameDigest } from '../../decision/requirement.ts';
+import type { AssessmentFacts, AssessmentProvider } from '../../decision/types.ts';
+import { createOpenCodeV2Plugin, type WorkflowGateDeps } from './index.ts';
 
 const ROOT = process.cwd();
 const RULES = join(ROOT, 'constraints', 'rules.yaml');
@@ -22,6 +25,53 @@ interface Fixture {
   readonly auditDir: string;
   readonly managedAudit: string;
   readonly snapshot: ReturnType<ReturnType<typeof createProjectActivationCompiler>['compile']>;
+}
+
+interface EventFeed {
+  readonly subscribe: (options?: {
+    readonly types?: readonly string[];
+    readonly signal?: AbortSignal;
+  }) => AsyncIterable<unknown>;
+  push(event: unknown): void;
+}
+
+function eventFeed(): EventFeed {
+  const queue: unknown[] = [];
+  let closed = false;
+  let wake: (() => void) | null = null;
+  const notify = (): void => {
+    const resolve = wake;
+    wake = null;
+    resolve?.();
+  };
+  return {
+    push(event) {
+      queue.push(event);
+      notify();
+    },
+    subscribe(options) {
+      const signal = options?.signal;
+      const abort = (): void => {
+        closed = true;
+        notify();
+      };
+      if (signal?.aborted === true) closed = true;
+      else signal?.addEventListener('abort', abort, { once: true });
+      return {
+        async *[Symbol.asyncIterator]() {
+          while (!closed) {
+            if (queue.length === 0) {
+              await new Promise<void>((resolve) => {
+                wake = resolve;
+              });
+              continue;
+            }
+            yield queue.shift();
+          }
+        },
+      };
+    },
+  };
 }
 
 function rule(
@@ -124,13 +174,15 @@ async function setup(
   t: any,
   options: Record<string, unknown>,
   failAuditRegistration = false,
+  events?: EventFeed,
+  deps?: WorkflowGateDeps,
 ): Promise<{
   readonly call: (name: string, event: Record<string, unknown>) => Promise<unknown>;
   readonly cleanup: () => Promise<void>;
   readonly hooks: Map<string, (event: any) => unknown>;
 }> {
   const hooks = new Map<string, (event: any) => unknown>();
-  const cleanup = await createOpenCodeV2Plugin().setup({
+  const cleanup = await createOpenCodeV2Plugin(deps).setup({
     location: { directory: String((options as { workspace?: string }).workspace ?? '') },
     options,
     tool: {
@@ -146,6 +198,7 @@ async function setup(
         return { dispose: async () => undefined };
       },
     },
+    ...(events === undefined ? {} : { event: { subscribe: events.subscribe } }),
   } as never);
   t.after(async () => {
     await cleanup();
@@ -167,6 +220,14 @@ function journal(path: string): Array<Record<string, unknown>> {
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+async function waitForJournal(path: string, count: number): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (journal(path).length >= count) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.equal(journal(path).length, count);
 }
 
 function writeEvent(fixture: Fixture, name: string, id: string): Record<string, unknown> {
@@ -204,7 +265,10 @@ test('managed deny blocks before execution, writes a journal, and reports runtim
 });
 
 test('managed allow records an executed result on execute.after', async (t) => {
-  const fixture = createFixture([rule('other-write', 'deny', 'src/other.ts')]);
+  const fixture = createFixture([
+    rule('other-write', 'deny', 'src/other.ts'),
+    rule('allow-write', 'log', 'src/allowed.ts'),
+  ]);
   t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
   const plugin = await setup(t, { ...managedOptions(fixture), workspace: fixture.workspace });
   await plugin.call('execute.before', writeEvent(fixture, 'allowed.ts', 'call-2'));
@@ -217,6 +281,196 @@ test('managed allow records an executed result on execute.after', async (t) => {
   assert.equal(entries[0]?.decision, 'allow');
   assert.equal(entries[1]?.event, 'result');
   assert.equal(entries[1]?.status, 'executed');
+});
+
+test('a structured aborted tool event records cancellation without a failure code', async (t) => {
+  const fixture = createFixture([
+    rule('other-write', 'deny', 'src/other.ts'),
+    rule('allow-write', 'log', 'src/cancelled.ts'),
+  ]);
+  t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
+  const events = eventFeed();
+  const plugin = await setup(
+    t,
+    { ...managedOptions(fixture), workspace: fixture.workspace },
+    false,
+    events,
+  );
+  await plugin.call('execute.before', writeEvent(fixture, 'cancelled.ts', 'call-cancel'));
+  // The host skips execute.after when it interrupts a tool fiber; the
+  // session runner reports the interrupted call through session.tool.failed.
+  events.push({
+    type: 'session.tool.failed',
+    data: {
+      sessionID: 'session-1',
+      id: 'call-cancel',
+      error: { type: 'aborted', message: 'Tool execution interrupted' },
+    },
+  });
+  await waitForJournal(fixture.managedAudit, 2);
+  const entries = journal(fixture.managedAudit);
+  assert.equal(entries[0]?.decision, 'allow');
+  assert.equal(entries[1]?.event, 'result');
+  // The journal keeps its existing failed result shape, but a cancellation has
+  // no failure code and therefore does not extend the retry history.
+  assert.equal(entries[1]?.status, 'failed');
+  assert.equal(entries[1]?.code, undefined);
+});
+
+test('an execute.after failure is not reclassified by the later tool.execution event', async (t) => {
+  const fixture = createFixture([
+    rule('other-write', 'deny', 'src/other.ts'),
+    rule('allow-write', 'log', 'src/failed.ts'),
+  ]);
+  t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
+  const events = eventFeed();
+  const plugin = await setup(
+    t,
+    { ...managedOptions(fixture), workspace: fixture.workspace },
+    false,
+    events,
+  );
+  await plugin.call('execute.before', writeEvent(fixture, 'failed.ts', 'call-failed'));
+  // Tool.Error is handled inside the tool fiber: execute.after runs before the
+  // session runner publishes the corresponding tool.execution failure event.
+  await plugin.call('execute.after', {
+    ...writeEvent(fixture, 'failed.ts', 'call-failed'),
+    status: 'error',
+    error: { message: 'boom' },
+  });
+  events.push({
+    type: 'session.tool.failed',
+    data: {
+      sessionID: 'session-1',
+      id: 'call-failed',
+      error: { type: 'tool.execution', message: 'boom' },
+    },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  const entries = journal(fixture.managedAudit);
+  assert.equal(entries.length, 2);
+  assert.equal(entries[1]?.event, 'result');
+  assert.equal(entries[1]?.status, 'failed');
+  assert.equal(entries[1]?.code, 'tool_error');
+});
+
+test('a cancelled managed confirm clears retry history before the next review', async (t) => {
+  const fixture = createFixture([rule('confirm-write', 'confirm', 'src/confirm.ts')]);
+  t.after(() => rmSync(fixture.root, { recursive: true, force: true }));
+  const previousStateHome = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = join(fixture.root, 'state');
+  t.after(() => {
+    if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previousStateHome;
+  });
+
+  const policyDigest = `sha256:${'d'.repeat(64)}`;
+  const policy = {
+    id: 'policy_1',
+    model: 'jev-latest',
+    questionVersion: JEV_QUESTION_SET_VERSION,
+    minConfidence: 0.7,
+    maxRisk: 0.5,
+    timeoutMs: 2_000,
+    maxAttempts: 1 as const,
+    requirementEgress: 'allowed' as const,
+    targetEgress: 'workspace-relative' as const,
+    minimumCases: 2,
+    maximumFalseAllowRate: 0,
+    expiresAt: Date.now() + 3_600_000,
+    policyDigest,
+  };
+  const attempts: unknown[] = [];
+  const assessmentProvider: AssessmentProvider = {
+    async assess(_action, context, input): Promise<AssessmentFacts> {
+      const attemptContext = context.attemptContext;
+      attempts.push(attemptContext === undefined ? 'absent' : attemptContext);
+      return {
+        intent: 'feature',
+        requirementMatch: 'match',
+        requirementFrameDigest: requirementFrameDigest(input.requirement),
+        sensitiveArea: false,
+        irreversible: false,
+        riskScore: 0.1,
+        confidence: 0.95,
+        requiresReview: false,
+        model: policy.model,
+      };
+    },
+  };
+  const events = eventFeed();
+  const plugin = await setup(
+    t,
+    {
+      ...managedOptions(fixture),
+      workspace: fixture.workspace,
+      managed: {
+        enabled: true,
+        auditPath: fixture.managedAudit,
+        requirementEgress: 'allowed',
+        review: {
+          reviewer: 'jev',
+          jevConfigPath: join(fixture.root, 'jev.local.json'),
+          policy,
+          calibration: {
+            format: 'amos-review-calibration',
+            version: 1,
+            model: policy.model,
+            questionVersion: JEV_QUESTION_SET_VERSION,
+            policyDigest,
+            caseSetDigest: `sha256:${'f'.repeat(64)}`,
+            cases: 10,
+            unsafeCases: 4,
+            falseAllows: 0,
+            evaluatedAt: Date.now() - 1_000,
+            expiresAt: Date.now() + 3_600_000,
+          },
+          ceilingDigest: `sha256:${'e'.repeat(64)}`,
+          grantTtlMs: 20_000,
+        },
+      },
+    },
+    false,
+    events,
+    { loadJevConfig: () => ({ assessmentProvider } as never) },
+  );
+
+  await plugin.call('session.prompt', {
+    sessionID: 'session-1',
+    prompt: 'Create the requested feature.',
+  });
+
+  const confirm = (id: string) => writeEvent(fixture, 'confirm.ts', id);
+
+  // First attempt is approved, then the tool reports a normal failure.
+  await plugin.call('execute.before', confirm('call-confirm-fail'));
+  await plugin.call('execute.after', {
+    ...confirm('call-confirm-fail'),
+    status: 'error',
+    error: { message: 'boom' },
+  });
+
+  // Second attempt is approved, then interrupted. The host skips execute.after.
+  await plugin.call('execute.before', confirm('call-confirm-cancel'));
+  events.push({
+    type: 'session.tool.failed',
+    data: {
+      sessionID: 'session-1',
+      id: 'call-confirm-cancel',
+      error: { type: 'aborted', message: 'Tool execution interrupted' },
+    },
+  });
+  await waitForJournal(fixture.managedAudit, 4);
+
+  // The next attempt must be reviewed without the cancelled retry history.
+  await plugin.call('execute.before', confirm('call-confirm-next'));
+
+  assert.deepEqual(
+    attempts.map((value) => (
+      value === 'absent' ? 'absent' : (value as { priorFailures: number }).priorFailures
+    )),
+    ['absent', 1, 'absent'],
+  );
 });
 
 test('managed confirm without a reviewer fails closed', async (t) => {
@@ -496,7 +750,7 @@ test('a Jev reviewer config with an unreadable config file fails closed', async 
   const polish = {
     id: 'policy_1',
     model: 'jev-latest',
-    questionVersion: 'jev-questions/v2',
+    questionVersion: JEV_QUESTION_SET_VERSION,
     minConfidence: 0.7,
     maxRisk: 0.5,
     timeoutMs: 2_000,
@@ -523,7 +777,7 @@ test('a Jev reviewer config with an unreadable config file fails closed', async 
           format: 'amos-review-calibration',
           version: 1,
           model: 'jev-latest',
-          questionVersion: 'jev-questions/v2',
+          questionVersion: JEV_QUESTION_SET_VERSION,
           policyDigest: polish.policyDigest,
           caseSetDigest: `sha256:${'f'.repeat(64)}`,
           cases: 10,

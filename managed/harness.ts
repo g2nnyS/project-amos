@@ -40,6 +40,11 @@ import {
   type AuthorizationEntry,
   type ResultEntry,
 } from '../host/journal.ts';
+import {
+  createRetryHistory,
+  journalFailureCode,
+  retryKey,
+} from './retry-history.ts';
 
 export const HARNESS_GATE_FORMAT = 'amos-harness-gate' as const;
 export const HARNESS_CAPABILITY_ID = 'harness' as const;
@@ -182,6 +187,7 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
   const decided = new Set<string>();
   const inFlight = new Set<string>();
   const allowed = new Set<string>();
+  const retry = createRetryHistory();
   let closed = false;
 
   const resolveRequirement = (): HarnessRequirementState => {
@@ -262,6 +268,24 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
               calibrationDigest: binding.facts.calibrationDigest,
               grantId: binding.grantId,
               grantNonce: binding.grantNonce,
+              ...(binding.facts.appliedRules === undefined
+                ? {}
+                : {
+                    appliedRules: binding.facts.appliedRules.map(rule => ({
+                      ruleId: rule.ruleId,
+                      action: rule.action,
+                      code: rule.code,
+                    })),
+                  }),
+              ...(binding.facts.adjustments === undefined
+                ? {}
+                : {
+                    adjustments: {
+                      riskAdjustment: binding.facts.adjustments.riskAdjustment,
+                      confidenceAdjustment:
+                        binding.facts.adjustments.confidenceAdjustment,
+                    },
+                  }),
             },
           }),
     };
@@ -348,7 +372,7 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
     const decision: PolicyDecision =
       execution.rules.length === 0
         ? {
-            verdict: 'allow',
+            verdict: 'confirm',
             matched_rule_ids: [],
             matched_rules: [],
             decision: 'no_match',
@@ -361,17 +385,18 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
             },
             execution.rules,
             safeNow(now),
-            { defaultVerdict: 'allow' },
+            { defaultVerdict: 'confirm' },
           );
     const matched = [...decision.matched_rule_ids];
 
     if (decision.error !== undefined || decision.verdict === 'deny') {
+      const code = decision.error === undefined ? 'denied' : 'engine_error';
       return finishBlock(
         call.callId,
         'deny',
         call.action,
         matched,
-        decision.error === undefined ? 'denied' : 'engine_error',
+        code,
         'not_required',
       );
     }
@@ -396,6 +421,19 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
         };
       }
       inFlight.add(call.callId);
+      const stop = (
+        code: string,
+        review: HarnessReviewState,
+      ): HarnessPreCallResult => {
+        return finishBlock(
+          call.callId,
+          'confirm_required',
+          call.action,
+          matched,
+          code,
+          review,
+        );
+      };
       try {
         const at = safeNow(now);
         const policy = options.review.policy;
@@ -405,14 +443,7 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
           5_000;
         const state = resolveRequirement();
         if (state.status !== 'ready') {
-          return finishBlock(
-            call.callId,
-            'confirm_required',
-            call.action,
-            matched,
-            `requirement_${state.status}`,
-            'stopped',
-          );
+          return stop(`requirement_${state.status}`, 'stopped');
         }
         const frame = state.frame;
         const version = state.version;
@@ -423,18 +454,39 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
           requirementDigest === null ||
           requirementFrameDigest(frame) !== requirementDigest
         ) {
-          return finishBlock(
-            call.callId,
-            'confirm_required',
-            call.action,
-            matched,
-            'requirement_binding',
-            'stopped',
-          );
+          return stop('requirement_binding', 'stopped');
         }
+
+        const key = retryKey(call.action, version, requirementDigest);
+        const attemptContext = retry.context(key, at);
+
+        // Rule narratives live in the raw execution records; the engine's
+        // matched_rules projection carries only identity metadata.
+        const rawRules = new Map<string, Readonly<Record<string, unknown>>>();
+        for (const raw of execution.rules) {
+          const id = raw.id;
+          if (typeof id === 'string') rawRules.set(id, raw);
+        }
+        const matchedRulesContext = decision.matched_rules.map((rule) => {
+          const raw = rawRules.get(rule.id);
+          const guidance = raw?.jevGuidance;
+          return {
+            id: rule.id,
+            narrative: typeof raw?.narrative === 'string' ? raw.narrative : '',
+            policyClass: rule.policy_class,
+            level: rule.level,
+            onHit: rule.on_hit,
+            enforcement: rule.enforcement,
+            ...(typeof guidance === 'object' && guidance !== null
+              ? { jevGuidance: guidance }
+              : {}),
+          };
+        });
 
         const requestDigest = actionDigest(call);
         const projection = buildReviewProjection({
+          ...(attemptContext === undefined ? {} : { attemptContext }),
+          ...(matchedRulesContext.length === 0 ? {} : { matchedRulesContext }),
           attemptId: attemptId(call.callId),
           action: call.action,
           workspace,
@@ -458,12 +510,9 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
           requirement: frame,
           deterministicVerdict: 'confirm',
         });
+        if (closed) return stop('gate_closed', 'stopped');
         if (reviewed.status !== 'approved') {
-          return finishBlock(
-            call.callId,
-            'confirm_required',
-            call.action,
-            matched,
+          return stop(
             `review_${reviewed.code}`,
             reviewed.status === 'denied' ? 'denied' : 'stopped',
           );
@@ -477,26 +526,12 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
           facts.questionVersion !== policy.questionVersion ||
           facts.policyDigest !== policy.policyDigest
         ) {
-          return finishBlock(
-            call.callId,
-            'confirm_required',
-            call.action,
-            matched,
-            'review_binding',
-            'stopped',
-          );
+          return stop('review_binding', 'stopped');
         }
 
         const approvedAt = safeNow(now);
         if (approvedAt >= projection.deadline) {
-          return finishBlock(
-            call.callId,
-            'confirm_required',
-            call.action,
-            matched,
-            'review_deadline',
-            'stopped',
-          );
+          return stop('review_deadline', 'stopped');
         }
         const grantTtl = readGrantTtl(options.review.grantTtlMs);
         const request: OneShotRequest = {
@@ -520,24 +555,10 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
           after.version !== version ||
           after.digest !== requirementDigest
         ) {
-          return finishBlock(
-            call.callId,
-            'confirm_required',
-            call.action,
-            matched,
-            'requirement_changed',
-            'stopped',
-          );
+          return stop('requirement_changed', 'stopped');
         }
         if (!authority.consume(grant, request, safeNow(now))) {
-          return finishBlock(
-            call.callId,
-            'confirm_required',
-            call.action,
-            matched,
-            'grant_rejected',
-            'stopped',
-          );
+          return stop('grant_rejected', 'stopped');
         }
         try {
           journal.appendAuthorization(
@@ -557,6 +578,7 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
             matchedRuleIds: matched,
           };
         }
+        retry.authorized(call.callId, key, at);
         remember(call.callId);
         allowed.add(call.callId);
         return {
@@ -566,14 +588,7 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
           matchedRuleIds: matched,
         };
       } catch {
-        return finishBlock(
-          call.callId,
-          'confirm_required',
-          call.action,
-          matched,
-          'review_failed',
-          'stopped',
-        );
+        return stop('review_failed', 'stopped');
       } finally {
         inFlight.delete(call.callId);
       }
@@ -611,8 +626,13 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
       return false;
     }
     allowed.delete(callId);
+    // The retry summary uses only the classification enum; the journal keeps
+    // the fixed `tool_error` value for the existing Pi adapter.
+    retry.recordResult(callId, status, code);
+    const resultCode =
+      status === 'failed' ? journalFailureCode(code) : undefined;
     try {
-      journal.appendResult(result(callId, status, code));
+      journal.appendResult(result(callId, status, resultCode));
       return true;
     } catch {
       // The effect already happened. A missing result is recovered as unknown
@@ -630,6 +650,7 @@ function buildGate(options: HarnessGateOptions): HarnessGate {
       closed = true;
       decided.clear();
       allowed.clear();
+      retry.close();
     },
   });
 }

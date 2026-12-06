@@ -180,6 +180,17 @@ type PluginContext = {
   shell?: HookDomain<{ "create.before": ShellCreateEvent }>;
   permission?: HookDomain<{ evaluate: PermissionEvent }>;
   session?: SessionDomain;
+  /**
+   * The host event stream. `execute.after` cannot report cancellation; the
+   * session runner publishes interrupted or declined tool calls as
+   * `session.tool.failed` with `data.error.type === "aborted"`.
+   */
+  event?: {
+    subscribe?: (options?: {
+      readonly types?: readonly string[];
+      readonly signal?: AbortSignal;
+    }) => AsyncIterable<unknown>;
+  };
 };
 
 type AuditConfig = {
@@ -907,7 +918,7 @@ export function createOpenCodeV2Plugin(deps: WorkflowGateDeps = {}) {
         if (managedConfig.review !== null) {
           try {
             const review = managedConfig.review;
-            const jev = loadJevConfig(review.jevConfigPath);
+            const jev = loadJev(review.jevConfigPath);
             managedReview = {
               reviewer: createJevManagedReviewer({
                 provider: jev.assessmentProvider,
@@ -1056,6 +1067,28 @@ export function createOpenCodeV2Plugin(deps: WorkflowGateDeps = {}) {
         }
         if (/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(value)) return value;
         return `call_${createHash("sha256").update(value, "utf8").digest("hex").slice(0, 40)}`;
+      };
+
+      const recordManagedCancellation = (event: unknown): void => {
+        if (!isRecord(event) || event.type !== "session.tool.failed") return;
+        const data = event.data;
+        if (!isRecord(data)) return;
+        const error = data.error;
+        if (!isRecord(error) || error.type !== "aborted") return;
+        const sessionID = readSessionID(data.sessionID);
+        const callId = managedCallId(data.id);
+        if (sessionID === null || callId === null) return;
+        const key = managedCallKey(sessionID, callId);
+        const pending = managedPending.get(key);
+        if (pending === undefined) return;
+        managedPending.delete(key);
+        try {
+          pending.gate.recordResult(pending.callId, "cancelled");
+        } catch {
+          // A cancelled call may already have produced partial effects; a
+          // result-journal failure must not escape the host event loop or
+          // cause the effect to run again.
+        }
       };
 
       const ensureManagedGate = (
@@ -1779,6 +1812,8 @@ export function createOpenCodeV2Plugin(deps: WorkflowGateDeps = {}) {
         const pending = managedPending.get(key);
         if (pending === undefined) return;
         managedPending.delete(key);
+        // The host skips this hook on interruption; those calls arrive on the
+        // session event stream.
         try {
           pending.gate.recordResult(
             pending.callId,
@@ -1820,6 +1855,28 @@ export function createOpenCodeV2Plugin(deps: WorkflowGateDeps = {}) {
         await register(
           ctx.tool.hook("execute.after", onToolExecuteAfter),
         );
+        const subscribe = ctx.event?.subscribe;
+        if (typeof subscribe === "function") {
+          const controller = new AbortController();
+          registrations.push(() => controller.abort());
+          void (async () => {
+            try {
+              for await (const event of subscribe({
+                types: ["session.tool.failed"],
+                signal: controller.signal,
+              })) {
+                try {
+                  recordManagedCancellation(event);
+                } catch {
+                  // An unknown or malformed event never resolves a pending call.
+                }
+              }
+            } catch {
+              // A missing or failed stream leaves interrupted calls unresolved
+              // in the journal; other results still use `execute.after`.
+            }
+          })();
+        }
       }
 
       if (

@@ -57,11 +57,12 @@ deny/confirm/allow，而无需假装 OS 沙箱。默认行为仍是 Stage A log-
 
 1. Harness 归一化工具事件；`ActionNormalization` 非 `action` 或缺失
    call id → `amos_managed_coverage_gap` / `amos_managed_missing_call_id`。
-2. `evaluatePolicy(action, execution.rules, now, {defaultVerdict:'allow'})`。
-   `deny`/引擎错误 → 写 deny 授权 + stopped 结果，阻断。
-3. `confirm`：构造最小有界投影（tool/operation/工作区相对 target/规则 ID/
-   digest，无内容/命令/环境/绝对外部路径；requirement 原文仅在显式 egress
-   allowed 时）→ 独立 reviewer。
+2. `evaluatePolicy(action, execution.rules, now, {defaultVerdict:'confirm'})`；
+   空规则投影同样进入 `confirm`。`deny`/引擎错误 → 写 deny 授权 + stopped
+   结果，阻断。
+3. `confirm`：构造最小有界投影（tool/operation/工作区相对 target/规则 ID 与
+   有界规则指导/digest，无文件内容/命令/环境值/绝对外部路径；requirement
+   原文仅在显式 egress allowed 时）→ 独立 reviewer。
 4. reviewer approved → 签发并立即消费 HMAC one-shot grant（绑定
    callId/actionDigest/session/epoch/snapshot/capability/TTL/ceiling）→
    写 allow 授权并 fsync → 返回 allow。denied/低置信/超时/失败/无校准/

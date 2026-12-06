@@ -31,6 +31,7 @@ import {
   project as projectInput,
 } from '../activation/test-support.ts';
 import type { VersionedRule } from '../activation/types.ts';
+import { JEV_QUESTION_SET_VERSION } from '../decision/jev.ts';
 
 const ROOT = process.cwd();
 const RULES = join(ROOT, 'constraints', 'rules.yaml');
@@ -61,7 +62,6 @@ interface ManagedReviewConfig {
 }
 
 const JEV_MODEL = 'jev-latest';
-const JEV_QUESTIONS_VERSION = 'jev-questions/v2';
 
 function digest(char: string): string {
   return `sha256:${char.repeat(64)}`;
@@ -313,7 +313,7 @@ function reviewConfig(): Omit<ManagedReviewConfig, 'jevConfigPath'> {
     policy: {
       id: 'policy_1',
       model: JEV_MODEL,
-      questionVersion: JEV_QUESTIONS_VERSION,
+      questionVersion: JEV_QUESTION_SET_VERSION,
       minConfidence: 0.7,
       maxRisk: 0.5,
       timeoutMs: 2_000,
@@ -329,7 +329,7 @@ function reviewConfig(): Omit<ManagedReviewConfig, 'jevConfigPath'> {
       format: 'amos-review-calibration',
       version: 1,
       model: JEV_MODEL,
-      questionVersion: JEV_QUESTIONS_VERSION,
+      questionVersion: JEV_QUESTION_SET_VERSION,
       policyDigest,
       caseSetDigest: digest('f'),
       cases: 10,
@@ -461,7 +461,7 @@ describe('real Pi harness managed interception', () => {
       );
       const review = entries[0].review as Record<string, unknown>;
       assert.equal(review.model, JEV_MODEL);
-      assert.equal(review.questionVersion, JEV_QUESTIONS_VERSION);
+      assert.equal(review.questionVersion, JEV_QUESTION_SET_VERSION);
       assert.equal(review.resultCode, 'approved');
       assert.equal(typeof review.requirementDigest, 'string');
       assert.equal(typeof review.actionDigest, 'string');
@@ -473,6 +473,36 @@ describe('real Pi harness managed interception', () => {
         1,
       );
       session.dispose();
+    } finally {
+      await reviewer.close();
+    }
+  });
+
+  it('sends the preceding failed Pi execution to Jev on the second reviewed write', async () => {
+    const reviewer = await jevServer();
+    try {
+      const fixture = createFixture(
+        [rule('confirm-write', 'confirm', 'src/retry.ts')],
+        { review: reviewConfig(), jevBaseUrl: reviewer.baseUrl },
+      );
+      // Writing to a directory fails even under a privileged test runner.
+      mkdirSync(join(fixture.project, 'src', 'retry.ts'));
+      const { session } = await runPrompt(fixture, 'write retry.ts', [
+        writeCall(fixture, 'retry.ts', 'first'),
+        writeCall(fixture, 'retry.ts', 'second'),
+        fauxAssistantMessage('done'),
+      ]);
+      session.dispose();
+      const results = journal(fixture.managedAudit).filter(entry => entry.event === 'result');
+      assert.deepEqual(results.map(entry => [entry.status, entry.code]), [
+        ['failed', 'tool_error'], ['failed', 'tool_error'],
+      ]);
+      assert.notEqual(results[0].operationId, results[1].operationId);
+      assert.equal(reviewer.requests.length, 2);
+      const [first, second] = reviewer.requests.map(body => JSON.parse(body).state.context);
+      assert.equal(Object.hasOwn(first, 'attemptContext'), false);
+      assert.equal(second.attemptContext.priorFailures, 1);
+      assert.equal(second.attemptContext.lastFailureCode, 'other');
     } finally {
       await reviewer.close();
     }

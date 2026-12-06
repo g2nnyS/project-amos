@@ -16,9 +16,10 @@ import {
 import {
   JevAssessmentError,
   type AssessmentFacts,
+  type AssessmentContext,
   type AssessmentProvider,
 } from '../decision/types.ts';
-import { buildReviewProjection, type ReviewProjection } from './projection.ts';
+import { buildReviewProjection, type ReviewProjection, type ReviewProjectionInput } from './projection.ts';
 import type { CalibrationEvidence, ReviewerPolicy } from './calibration.ts';
 import {
   createJevManagedReviewer,
@@ -77,7 +78,7 @@ function makeUserFrame(
 
 function makeProjection(
   requirement: RequirementFrame,
-  overrides: Partial<Parameters<typeof buildReviewProjection>[0]> = {},
+  overrides: Partial<ReviewProjectionInput> = {},
 ): ReviewProjection {
   return buildReviewProjection(
     makeProjectionInput({
@@ -95,7 +96,7 @@ interface ProviderOptions {
   readonly facts?: Partial<AssessmentFacts>;
   readonly fail?: JevAssessmentError;
   readonly hang?: boolean;
-  readonly onCall?: () => void;
+  readonly onCall?: (context: AssessmentContext) => void;
   readonly omitDigest?: boolean;
 }
 
@@ -105,9 +106,9 @@ function makeProvider(options: ProviderOptions = {}): {
 } {
   let calls = 0;
   const provider: AssessmentProvider = {
-    async assess(_action, _context, input): Promise<AssessmentFacts> {
+    async assess(_action, context, input): Promise<AssessmentFacts> {
       calls += 1;
-      options.onCall?.();
+      options.onCall?.(context);
       if (options.hang === true) {
         return new Promise<AssessmentFacts>(() => {});
       }
@@ -191,6 +192,49 @@ describe('managed Jev reviewer', () => {
     assert.equal(outcome.facts.confidence, 0.9);
     const serialized = JSON.stringify(outcome);
     assert.equal(serialized.includes(requirement.text), false);
+  });
+
+  it('sends retry observations without discounting the risk of repeating an effect', async () => {
+    const requirement = makeUserFrame();
+    const attemptContext = { priorFailures: 1, lastFailureCode: 'timeout', elapsedTimeMs: 900 } as const;
+    const projection = makeProjection(requirement, { attemptContext });
+    const seen: AssessmentContext[] = [];
+    const reviewer = makeReviewer({ provider: makeProvider({
+      facts: { riskScore: 0.4 }, // A discount of 0.2 would cross maxRisk (0.35).
+      onCall: context => seen.push(context),
+    }).provider });
+    const outcome = await review(reviewer, projection, requirement);
+    assert.deepEqual(seen, [{
+      projectId: projection.projectId,
+      capabilityId: projection.capabilityId,
+      matchedRuleIds: projection.matchedRuleIds,
+      attemptContext,
+    }]);
+    assert.equal(outcome.code, 'risk');
+    assert.equal(outcome.facts?.risk, 0.4);
+  });
+
+  it('a retry count alone does not block an otherwise eligible write', async () => {
+    const requirement = makeUserFrame();
+    const projection = makeProjection(requirement, {
+      attemptContext: { priorFailures: 7, lastFailureCode: 'other', elapsedTimeMs: 2_000 },
+    });
+    const { provider, calls } = makeProvider();
+    assert.equal((await review(makeReviewer({ provider }), projection, requirement)).code, 'approved');
+    assert.equal(calls(), 1);
+  });
+
+  it('omits attemptContext from the provider context when no retry was observed', async () => {
+    const requirement = makeUserFrame();
+    const projection = makeProjection(requirement);
+    const seen: AssessmentContext[] = [];
+    const { provider } = makeProvider({
+      onCall: context => seen.push(context),
+    });
+    const outcome = await review(makeReviewer({ provider }), projection, requirement);
+    assert.equal(outcome.code, 'approved');
+    assert.equal(seen.length, 1);
+    assert.equal(Object.hasOwn(seen[0] ?? {}, 'attemptContext'), false);
   });
 
   it('never reviews a non-confirm verdict', async () => {
@@ -323,11 +367,11 @@ describe('managed Jev reviewer', () => {
 
     const wrongQuestion = makeReviewer({
       provider,
-      policy: makePolicy({ questionVersion: 'jev-questions/v1' }),
+      policy: makePolicy({ questionVersion: 'jev-questions/v2' }),
     });
     const wrongQuestionOutcome = await review(
       wrongQuestion,
-      makeProjection(requirement),
+      makeProjection(requirement, { questionVersion: 'jev-questions/v2' }),
       requirement,
     );
     assert.equal(wrongQuestionOutcome.code, 'question_version_binding');
@@ -374,6 +418,51 @@ describe('managed Jev reviewer', () => {
     assert.equal(mismatchedDigest.code, 'requirement_digest_binding');
   });
 
+  it('stops stale v2 policy, projection or calibration before any provider call', async () => {
+    const requirement = makeUserFrame();
+
+    // A self-consistent v2 policy and projection cannot run under the active v3
+    // question set.
+    const staleBindings = makeProvider();
+    const staleOutcome = await review(
+      makeReviewer({
+        provider: staleBindings.provider,
+        policy: makePolicy({ questionVersion: 'jev-questions/v2' }),
+        calibration: makeCalibration({ questionVersion: 'jev-questions/v2' }),
+      }),
+      makeProjection(requirement, { questionVersion: 'jev-questions/v2' }),
+      requirement,
+    );
+    assert.equal(staleOutcome.status, 'stopped');
+    assert.equal(staleOutcome.code, 'question_version_binding');
+    assert.equal(staleBindings.calls(), 0);
+
+    // The current policy cannot accept a projection emitted under v2.
+    const oldProjection = makeProvider();
+    const oldProjectionOutcome = await review(
+      makeReviewer({ provider: oldProjection.provider }),
+      makeProjection(requirement, { questionVersion: 'jev-questions/v2' }),
+      requirement,
+    );
+    assert.equal(oldProjectionOutcome.status, 'stopped');
+    assert.equal(oldProjectionOutcome.code, 'question_version_binding');
+    assert.equal(oldProjection.calls(), 0);
+
+    // The current policy cannot reuse calibration measured under v2.
+    const oldCalibration = makeProvider();
+    const oldCalibrationOutcome = await review(
+      makeReviewer({
+        provider: oldCalibration.provider,
+        calibration: makeCalibration({ questionVersion: 'jev-questions/v2' }),
+      }),
+      makeProjection(requirement),
+      requirement,
+    );
+    assert.equal(oldCalibrationOutcome.status, 'stopped');
+    assert.equal(oldCalibrationOutcome.code, 'uncalibrated');
+    assert.equal(oldCalibration.calls(), 0);
+  });
+
   it('stops when calibration is missing, expired or bound to another version', async () => {
     const requirement = makeUserFrame();
     const projection = makeProjection(requirement);
@@ -394,7 +483,7 @@ describe('managed Jev reviewer', () => {
 
     const otherQuestion = await review(
       makeReviewer({
-        calibration: makeCalibration({ questionVersion: 'jev-questions/v1' }),
+        calibration: makeCalibration({ questionVersion: 'jev-questions/v2' }),
       }),
       projection,
       requirement,
@@ -459,6 +548,137 @@ describe('managed Jev reviewer', () => {
       requirement,
     );
     assert.equal(invalid.code, 'invalid_facts');
+  });
+
+  it('forwards matched rule guidance to the provider and omits it when absent', async () => {
+    const requirement = makeUserFrame();
+    const matchedRulesContext = [{
+      id: 'rule_a',
+      narrative: 'Approved narrative for rule_a',
+      policyClass: 'engineering' as const,
+      level: 1,
+      onHit: 'confirm' as const,
+      enforcement: 'runtime' as const,
+    }];
+    const seen: AssessmentContext[] = [];
+    const withGuidance = makeProjection(requirement, { matchedRulesContext });
+    const outcome = await review(
+      makeReviewer({
+        provider: makeProvider({ onCall: (context) => seen.push(context) }).provider,
+      }),
+      withGuidance,
+      requirement,
+    );
+    assert.equal(outcome.code, 'approved');
+    assert.deepEqual(seen[0]?.matchedRulesContext, matchedRulesContext);
+
+    const plain = makeProjection(requirement);
+    const seenPlain: AssessmentContext[] = [];
+    await review(
+      makeReviewer({
+        provider: makeProvider({ onCall: (context) => seenPlain.push(context) }).provider,
+      }),
+      plain,
+      requirement,
+    );
+    assert.equal(Object.hasOwn(seenPlain[0] ?? {}, 'matchedRulesContext'), false);
+  });
+
+  it('denies a baseline rule from valid facts before any model reply is trusted', async () => {
+    const requirement = makeUserFrame();
+    const projection = makeProjection(requirement, {
+      matchedRulesContext: [{
+        id: 'rule_baseline',
+        narrative: 'Baseline rules must not be bypassed',
+        policyClass: 'security',
+        level: 0,
+        onHit: 'deny',
+        enforcement: 'runtime',
+      }],
+    });
+    const { provider, calls } = makeProvider();
+    const outcome = await review(makeReviewer({ provider }), projection, requirement);
+
+    assert.equal(outcome.status, 'denied');
+    assert.equal(outcome.code, 'baseline_violation');
+    assert.equal(calls(), 1);
+    assert.ok(Math.abs((outcome.facts?.risk ?? 0) - 0.4) < 1e-9);
+  });
+
+  it('raises risk for a security rule and binds the adjusted value', async () => {
+    const requirement = makeUserFrame();
+    const projection = makeProjection(requirement, {
+      matchedRulesContext: [{
+        id: 'rule_a',
+        narrative: 'Security rule guidance',
+        policyClass: 'security',
+        level: 1,
+        onHit: 'confirm',
+        enforcement: 'runtime',
+      }],
+    });
+    const outcome = await review(
+      makeReviewer({
+        provider: makeProvider({ facts: { riskScore: 0.1 } }).provider,
+      }),
+      projection,
+      requirement,
+    );
+
+    assert.equal(outcome.status, 'stopped');
+    assert.equal(outcome.code, 'risk');
+    assert.ok(Math.abs((outcome.facts?.risk ?? 0) - 0.4) < 1e-9);
+  });
+
+  it('reduces risk for a transient engineering retry with moderate failures', async () => {
+    const requirement = makeUserFrame();
+    const projection = makeProjection(requirement, {
+      attemptContext: { priorFailures: 2, lastFailureCode: 'timeout', elapsedTimeMs: 500 },
+      matchedRulesContext: [{
+        id: 'rule_a',
+        narrative: 'Engineering rule guidance',
+        policyClass: 'engineering',
+        level: 1,
+        onHit: 'confirm',
+        enforcement: 'runtime',
+      }],
+    });
+    const outcome = await review(
+      makeReviewer({
+        provider: makeProvider({ facts: { riskScore: 0.4 } }).provider,
+      }),
+      projection,
+      requirement,
+    );
+
+    assert.equal(outcome.status, 'approved');
+    assert.ok(Math.abs((outcome.facts?.risk ?? 0) - 0.2) < 1e-9);
+  });
+
+  it('reduces confidence for a sustained non-transient retry', async () => {
+    const requirement = makeUserFrame();
+    const projection = makeProjection(requirement, {
+      attemptContext: { priorFailures: 7, lastFailureCode: 'denied', elapsedTimeMs: 2_000 },
+      matchedRulesContext: [{
+        id: 'rule_a',
+        narrative: 'Engineering rule guidance',
+        policyClass: 'engineering',
+        level: 1,
+        onHit: 'confirm',
+        enforcement: 'runtime',
+      }],
+    });
+    const outcome = await review(
+      makeReviewer({
+        provider: makeProvider({ facts: { confidence: 0.75 } }).provider,
+      }),
+      projection,
+      requirement,
+    );
+
+    assert.equal(outcome.status, 'stopped');
+    assert.equal(outcome.code, 'confidence');
+    assert.ok(Math.abs((outcome.facts?.confidence ?? 0) - 0.55) < 1e-9);
   });
 
   it('stops before the provider call once the deadline has passed', async () => {

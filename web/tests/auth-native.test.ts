@@ -150,6 +150,72 @@ test('new native login waits for logout before bootstrapping a challenge', async
   assert.equal(csrf(calls[3]), 'after-logout')
 })
 
+test('desktop setup grant survives a failed token login so password setup still needs no token', async ctx => {
+  let grantCalls = 0
+  const calls: Call[] = []
+  browser(ctx, { isDesktop: true, getSetupGrant: async () => ++grantCalls === 1 ? 'retry-setup-grant' : null })
+  const previousFetch = globalThis.fetch
+  ctx.after(() => { globalThis.fetch = previousFetch; api.invalidate() })
+  globalThis.fetch = async (path, init) => {
+    calls.push({ path: String(path), init })
+    if (path === '/api/session') return json(anonymous(`retry-${calls.length}`, true, ['token', 'system']))
+    if (path === '/api/login') return json({ error: { code: 'invalid_credentials' } }, 401)
+    return json(human)
+  }
+  api.invalidate()
+  const pinia = createPinia(); setActivePinia(pinia); ctx.after(() => disposePinia(pinia))
+  const auth = useAuthStore()
+  await auth.bootstrap()
+  assert.equal(auth.setupGranted, true)
+  await assert.rejects(auth.login('wrong-token'), { code: 'invalid_credentials' })
+  assert.equal(auth.error, t('auth.errors.invalidCredentials'))
+  assert.equal(auth.setupGranted, true)
+  assert.equal(auth.authentication?.setupRequired, true)
+  await auth.setup('new-password-123')
+  assert.equal(auth.authenticated, true)
+  assert.equal(auth.setupGranted, false)
+  assert.equal(grantCalls, 1)
+  const setupCalls = calls.filter(call => call.path === '/api/setup')
+  assert.equal(setupCalls.length, 1)
+  assert.deepEqual(body(setupCalls[0]), { password: 'new-password-123', setupGrant: 'retry-setup-grant' })
+  assert.deepEqual(body(calls.find(call => call.path === '/api/login')!), { token: 'wrong-token' })
+})
+
+test('a stale failed-token recovery cannot restore state after a later logout', async ctx => {
+  let grantStarted!: () => void, releaseGrant!: (value: string | null) => void
+  const grantRequested = new Promise<void>(resolve => { grantStarted = resolve })
+  browser(ctx, { isDesktop: true, getSetupGrant: () => { grantStarted(); return new Promise(resolve => { releaseGrant = resolve }) } })
+  const calls: Call[] = [], previousFetch = globalThis.fetch
+  ctx.after(() => { globalThis.fetch = previousFetch; api.invalidate() })
+  let setupRequired = false
+  globalThis.fetch = async (path, init) => {
+    calls.push({ path: String(path), init })
+    if (path === '/api/session') return json(anonymous(`late-${calls.length}`, setupRequired, ['token']))
+    if (path === '/api/login') return json({ error: { code: 'invalid_credentials' } }, 401)
+    return json({})
+  }
+  api.invalidate()
+  const pinia = createPinia(); setActivePinia(pinia); ctx.after(() => disposePinia(pinia))
+  const auth = useAuthStore()
+  await auth.bootstrap()
+  assert.equal(auth.setupGranted, false)
+  setupRequired = true
+  const pending = auth.login('wrong-token')
+  await grantRequested
+  assert.equal(auth.loading, true)
+  assert.equal(auth.error, t('auth.errors.invalidCredentials'))
+  await auth.logout()
+  assert.equal(auth.session, null)
+  releaseGrant('late-setup-grant')
+  await assert.rejects(pending, { code: 'invalid_credentials' })
+  assert.equal(auth.authenticated, false)
+  assert.equal(auth.session, null)
+  assert.equal(auth.setupGranted, false)
+  assert.equal(auth.loading, false)
+  assert.equal(auth.error, null)
+  assert.deepEqual(calls.map(call => call.path), ['/api/session', '/api/session', '/api/login', '/api/session', '/api/logout'])
+})
+
 test('auth store exposes only usable methods and a grant boolean, never auth secrets', async t => {
   browser(t, { isDesktop: true, getSetupGrant: async () => 'store-private-grant', authenticateSystem: async () => 'store-private-proof' })
   const previousFetch = globalThis.fetch

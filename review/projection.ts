@@ -16,11 +16,48 @@ import {
   requirementFrameDigest,
   type RequirementFrame,
 } from '../decision/requirement.ts';
+import type { Enforcement, HitVerdict, PolicyClass } from '../engine/engine.ts';
 import { ReviewError } from './errors.ts';
 
 export const REVIEW_REQUEST_FORMAT = 'amos-review-request';
 export const REVIEW_REQUEST_VERSION = 1;
 export const MAX_REVIEW_REQUEST_BYTES = 8192;
+
+const RETRY_FAILURE_CODES = ['timeout', 'network_error', 'denied', 'not_found', 'other'] as const;
+export type RetryFailureCode = typeof RETRY_FAILURE_CODES[number];
+export const MAX_PRIOR_FAILURES = 255;
+export const MAX_RETRY_ELAPSED_MS = 86_400_000;
+
+/** Observations of failed executions, scoped to one action and requirement. */
+export interface RetryContext {
+  readonly priorFailures: number;
+  readonly lastFailureCode: RetryFailureCode;
+  readonly elapsedTimeMs: number;
+}
+
+/** Guidance for Jev semantic assessment when this rule is matched. */
+export interface JevGuidance {
+  /** Risk tolerance: "low" = stricter, "medium" = balanced, "high" = forgiving. */
+  readonly riskTolerance: 'low' | 'medium' | 'high';
+  /** Minimum confidence threshold for approval (0..1). */
+  readonly minConfidence: number;
+  /** Maximum acceptable risk score (0..1). */
+  readonly maxRisk: number;
+  /** Human-readable rationale for these thresholds. */
+  readonly rationale: string;
+}
+
+/** Bounded rule guidance forwarded to the reviewer alongside matched rule ids. */
+export interface MatchedRuleContext {
+  readonly id: string;
+  readonly narrative: string;
+  readonly policyClass: PolicyClass;
+  readonly level: number;
+  readonly onHit: HitVerdict;
+  readonly enforcement: Enforcement;
+  /** Guidance for Jev's semantic evaluation. Present only when rule carries guidance. */
+  readonly jevGuidance?: JevGuidance;
+}
 
 export interface ReviewProjectionInput {
   readonly attemptId: string;
@@ -40,6 +77,8 @@ export interface ReviewProjectionInput {
   readonly targetEgress: 'workspace-relative' | 'denied';
   readonly questionVersion: string;
   readonly policyDigest: string;
+  readonly attemptContext?: RetryContext;
+  readonly matchedRulesContext?: readonly MatchedRuleContext[];
 }
 
 export interface ReviewProjection {
@@ -64,6 +103,8 @@ export interface ReviewProjection {
   readonly requirementText?: string;
   readonly questionVersion: string;
   readonly policyDigest: string;
+  readonly attemptContext?: RetryContext;
+  readonly matchedRulesContext?: readonly MatchedRuleContext[];
 }
 
 const INPUT_FIELDS = [
@@ -94,6 +135,21 @@ const VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}$/;
 const DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/;
 const MAX_PATH_CHARACTERS = 4_096;
 const MAX_RULE_IDS = 128;
+const MAX_NARRATIVE_CHARACTERS = 2_048;
+const MAX_RULE_LEVEL = 255;
+const MAX_RATIONALE_CHARACTERS = 1_024;
+const MATCHED_RULE_CONTEXT_FIELDS = [
+  'id',
+  'narrative',
+  'policyClass',
+  'level',
+  'onHit',
+  'enforcement',
+  'jevGuidance',
+] as const;
+const POLICY_CLASSES: readonly PolicyClass[] = ['security', 'engineering'];
+const HIT_VERDICTS: readonly HitVerdict[] = ['deny', 'confirm', 'log'];
+const ENFORCEMENTS: readonly Enforcement[] = ['runtime', 'ci', 'server', 'advisory'];
 export const OUTSIDE_WORKSPACE = '[outside-workspace]';
 
 /**
@@ -104,7 +160,13 @@ export const OUTSIDE_WORKSPACE = '[outside-workspace]';
  */
 export function buildReviewProjection(input: unknown): ReviewProjection {
   const record = readRecord(input);
-  assertExactFields(record, INPUT_FIELDS);
+  const hasRetry = Object.hasOwn(record, 'attemptContext');
+  const hasMatchedRules = Object.hasOwn(record, 'matchedRulesContext');
+  assertExactFields(record, [
+    ...INPUT_FIELDS,
+    ...(hasRetry ? ['attemptContext'] : []),
+    ...(hasMatchedRules ? ['matchedRulesContext'] : []),
+  ]);
 
   const attemptId = readId(record.attemptId);
   const action = readAction(record.action);
@@ -138,49 +200,31 @@ export function buildReviewProjection(input: unknown): ReviewProjection {
     requirement.egress === 'allowed' &&
     requirementEgress === 'allowed';
 
-  const projection: ReviewProjection =
-    includeRequirementText && requirement !== null
-      ? {
-          format: REVIEW_REQUEST_FORMAT,
-          version: REVIEW_REQUEST_VERSION,
-          attemptId,
-          tool: action.tool,
-          operation: action.operation,
-          target,
-          requestDigest,
-          matchedRuleIds,
-          projectId,
-          sessionId,
-          epoch,
-          snapshotDigest,
-          capabilityId,
-          requestedBytes,
-          deadline,
-          requirementDigest,
-          requirementText: requirement.text,
-          questionVersion,
-          policyDigest,
-        }
-      : {
-          format: REVIEW_REQUEST_FORMAT,
-          version: REVIEW_REQUEST_VERSION,
-          attemptId,
-          tool: action.tool,
-          operation: action.operation,
-          target,
-          requestDigest,
-          matchedRuleIds,
-          projectId,
-          sessionId,
-          epoch,
-          snapshotDigest,
-          capabilityId,
-          requestedBytes,
-          deadline,
-          requirementDigest,
-          questionVersion,
-          policyDigest,
-        };
+  const projection: ReviewProjection = {
+    format: REVIEW_REQUEST_FORMAT,
+    version: REVIEW_REQUEST_VERSION,
+    attemptId,
+    tool: action.tool,
+    operation: action.operation,
+    target,
+    requestDigest,
+    matchedRuleIds,
+    ...(hasMatchedRules
+      ? { matchedRulesContext: readMatchedRulesContext(record.matchedRulesContext) }
+      : {}),
+    projectId,
+    sessionId,
+    epoch,
+    snapshotDigest,
+    capabilityId,
+    requestedBytes,
+    deadline,
+    requirementDigest,
+    ...(includeRequirementText ? { requirementText: requirement.text } : {}),
+    questionVersion,
+    policyDigest,
+    ...(hasRetry ? { attemptContext: readRetryContext(record.attemptContext) } : {}),
+  };
 
   let serialized: string;
   try {
@@ -202,6 +246,91 @@ function readRecord(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+/**
+ * Validate the optional retry facts and return a frozen copy.
+ *
+ * The three fields are read once so a getter cannot swap them after
+ * validation; any extra field, missing field, out-of-range count, or unknown
+ * failure code is rejected. No raw failure text is ever accepted.
+ */
+export function readRetryContext(value: unknown): RetryContext {
+  const record = readRecord(value);
+  assertExactFields(record, ['priorFailures', 'lastFailureCode', 'elapsedTimeMs']);
+  const priorFailures = readSafeInteger(record.priorFailures);
+  const elapsedTimeMs = readSafeInteger(record.elapsedTimeMs);
+  const failureCode = record.lastFailureCode;
+  const lastFailureCode = RETRY_FAILURE_CODES.find(code => code === failureCode);
+  if (priorFailures < 1 || priorFailures > MAX_PRIOR_FAILURES ||
+      elapsedTimeMs > MAX_RETRY_ELAPSED_MS || lastFailureCode === undefined) {
+    throw new ReviewError('invalid_input');
+  }
+  return Object.freeze({ priorFailures, lastFailureCode, elapsedTimeMs });
+}
+
+/**
+ * Validate optional matched-rule guidance and return a frozen copy.
+ *
+ * Each entry must carry exactly the six bounded fields. Narratives are bounded
+ * text rather than free-form payloads, and unknown fields, invalid enums,
+ * out-of-range levels, duplicate ids or an empty list are rejected so callers
+ * cannot smuggle content through this surface.
+ */
+export function readMatchedRulesContext(
+  value: unknown,
+): readonly MatchedRuleContext[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_RULE_IDS) {
+    throw new ReviewError('invalid_input');
+  }
+  const seen = new Set<string>();
+  const entries: MatchedRuleContext[] = [];
+  for (const item of value) {
+    const record = readRecord(item);
+    assertExactFields(record, MATCHED_RULE_CONTEXT_FIELDS);
+    const id = readId(record.id);
+    if (seen.has(id)) {
+      throw new ReviewError('invalid_input');
+    }
+    seen.add(id);
+    const narrative = readBoundedText(
+      record.narrative,
+      MAX_NARRATIVE_CHARACTERS,
+      true,
+    );
+    const policyClass = POLICY_CLASSES.find(
+      candidate => candidate === record.policyClass,
+    );
+    const onHit = HIT_VERDICTS.find(candidate => candidate === record.onHit);
+    const enforcement = ENFORCEMENTS.find(
+      candidate => candidate === record.enforcement,
+    );
+    const level = record.level;
+    if (
+      policyClass === undefined ||
+      onHit === undefined ||
+      enforcement === undefined ||
+      typeof level !== 'number' ||
+      !Number.isSafeInteger(level) ||
+      level < 0 ||
+      level > MAX_RULE_LEVEL
+    ) {
+      throw new ReviewError('invalid_input');
+    }
+    const jevGuidance = readJevGuidance(record.jevGuidance);
+    entries.push(
+      Object.freeze({
+        id,
+        narrative,
+        policyClass,
+        level,
+        onHit,
+        enforcement,
+        ...(jevGuidance === null ? {} : { jevGuidance }),
+      }),
+    );
+  }
+  return Object.freeze(entries);
+}
+
 function assertExactFields(
   record: Record<string, unknown>,
   allowed: readonly string[],
@@ -212,7 +341,7 @@ function assertExactFields(
     }
   }
   for (const key of allowed) {
-    if (!(key in record)) {
+    if (!Object.hasOwn(record, key)) {
       throw new ReviewError('invalid_input');
     }
   }
@@ -316,6 +445,41 @@ function readSafeInteger(value: unknown): number {
     throw new ReviewError('invalid_input');
   }
   return value;
+}
+
+/** Validate optional Jev guidance and return a frozen copy, or null. */
+function readJevGuidance(value: unknown): Readonly<JevGuidance> | null {
+  if (value === undefined) {
+    return null;
+  }
+  if (typeof value !== 'object' || value === null) {
+    throw new ReviewError('invalid_input');
+  }
+  const record = readRecord(value);
+  assertExactFields(record, ['riskTolerance', 'minConfidence', 'maxRisk', 'rationale']);
+
+  const riskTolerance = record.riskTolerance;
+  if (riskTolerance !== 'low' && riskTolerance !== 'medium' && riskTolerance !== 'high') {
+    throw new ReviewError('invalid_input');
+  }
+
+  const minConfidence = record.minConfidence;
+  if (typeof minConfidence !== 'number' || minConfidence < 0 || minConfidence > 1) {
+    throw new ReviewError('invalid_input');
+  }
+
+  const maxRisk = record.maxRisk;
+  if (typeof maxRisk !== 'number' || maxRisk < 0 || maxRisk > 1) {
+    throw new ReviewError('invalid_input');
+  }
+
+  const rationale = readBoundedText(
+    record.rationale,
+    MAX_RATIONALE_CHARACTERS,
+    true,
+  );
+
+  return Object.freeze({ riskTolerance, minConfidence, maxRisk, rationale });
 }
 
 function readRequirementEgress(value: unknown): 'allowed' | 'denied' {
@@ -427,6 +591,22 @@ export function isReviewProjection(
   const allowed = new Set<string>(PROJECTION_FIELDS);
   if ('requirementText' in record) {
     allowed.add('requirementText');
+  }
+  if ('attemptContext' in record) {
+    allowed.add('attemptContext');
+    try {
+      readRetryContext(record.attemptContext);
+    } catch {
+      return false;
+    }
+  }
+  if ('matchedRulesContext' in record) {
+    allowed.add('matchedRulesContext');
+    try {
+      readMatchedRulesContext(record.matchedRulesContext);
+    } catch {
+      return false;
+    }
   }
   if (keys.length !== allowed.size) {
     return false;

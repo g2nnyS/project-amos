@@ -26,12 +26,14 @@ import {
   project as projectInput,
 } from '../activation/test-support.ts';
 import type { VersionedRule } from '../activation/types.ts';
+import { JEV_QUESTION_SET_VERSION } from '../decision/jev.ts';
 import {
   createRequirementFrame,
   requirementFrameDigest,
   type RequirementFrame,
 } from '../decision/requirement.ts';
 import type { ManagedReviewFacts, ManagedSemanticReviewer } from '../review/jev-reviewer.ts';
+import type { ReviewProjection } from '../review/projection.ts';
 import { createHarnessGate } from './harness.ts';
 import type { HarnessRequirementState } from './harness.ts';
 
@@ -41,7 +43,6 @@ after(() => {
 });
 
 const MODEL = 'jev-latest';
-const QUESTION_VERSION = 'jev-questions/v2';
 const POLICY_DIGEST = `sha256:${'d'.repeat(64)}`;
 
 function digest(char: string): string {
@@ -99,7 +100,7 @@ interface FakeReviewer {
 function makeReviewer(
   requirement: RequirementFrame,
   options: {
-    readonly onReview?: () => void;
+    readonly onReview?: (request: Parameters<ManagedSemanticReviewer['review']>[0]) => void;
     readonly wait?: Promise<void>;
     readonly overrideFacts?: Partial<ManagedReviewFacts>;
     readonly code?: string;
@@ -109,17 +110,17 @@ function makeReviewer(
     calls: 0,
     reviewer: {
       model: MODEL,
-      questionVersion: QUESTION_VERSION,
+      questionVersion: JEV_QUESTION_SET_VERSION,
       async review(request) {
         fake.calls += 1;
-        options.onReview?.();
+        options.onReview?.(request);
         if (options.wait !== undefined) await options.wait;
         if (options.code !== undefined) {
           return { status: 'stopped', code: options.code as never, facts: null };
         }
         const facts: ManagedReviewFacts = {
           model: MODEL,
-          questionVersion: QUESTION_VERSION,
+          questionVersion: JEV_QUESTION_SET_VERSION,
           policyDigest: POLICY_DIGEST,
           requirementDigest: requirementFrameDigest(requirement),
           actionDigest: request.projection.requestDigest,
@@ -194,7 +195,7 @@ function gateOptions(
       policy: {
         id: 'policy_1',
         model: MODEL,
-        questionVersion: QUESTION_VERSION,
+        questionVersion: JEV_QUESTION_SET_VERSION,
         minConfidence: 0.7,
         maxRisk: 0.5,
         timeoutMs: 1_000,
@@ -224,6 +225,45 @@ function call(fixture: Fixture, id: string) {
 }
 
 describe('managed confirm requirement binding', () => {
+  test('fresh call IDs share bound execution failures across review stops, not requirement or gate replacements', async () => {
+    const fixture = createFixture();
+    const requirement = frame();
+    let version = 1;
+    let clock = NOW;
+    let stop = false;
+    const observations: unknown[] = [];
+    const reviewer = makeReviewer(requirement, {
+      onReview({ projection }) {
+        observations.push(Object.hasOwn(projection, 'attemptContext') ? projection.attemptContext : 'absent');
+      },
+      get code() { return stop ? 'timeout' : undefined; },
+    });
+    const options = { ...gateOptions(fixture, () => ready(requirement, version), reviewer), now: () => clock };
+    let gate = createHarnessGate(options);
+    for (let i = 1; i <= 3; ++i) {
+      const id = `failed_${i}`;
+      assert.equal((await gate.preCall(call(fixture, id))).code, 'approved');
+      assert.equal(gate.recordResult(id, 'failed', 'not_found'), true);
+      clock += 100;
+    }
+    stop = true;
+    assert.equal((await gate.preCall(call(fixture, 'review_stop'))).action, 'block');
+    assert.equal(gate.recordResult('review_stop', 'failed', 'timeout'), false);
+    stop = false;
+    assert.equal((await gate.preCall(call(fixture, 'after_stop'))).code, 'approved');
+    assert.equal(gate.recordResult('after_stop', 'failed', 'timeout'), true);
+    version++;
+    assert.equal((await gate.preCall(call(fixture, 'new_version'))).code, 'approved');
+    assert.equal(gate.recordResult('new_version', 'failed', 'denied'), true);
+    gate.close();
+    gate = createHarnessGate(options);
+    assert.equal((await gate.preCall(call(fixture, 'new_gate'))).code, 'approved');
+    assert.equal(gate.recordResult('new_gate', 'executed'), true);
+    gate.close();
+    const context = (n: number) => ({ priorFailures: n, lastFailureCode: 'not_found', elapsedTimeMs: 100 * n });
+    assert.deepEqual(observations, ['absent', context(1), context(2), context(3), context(3), 'absent', 'absent']);
+  });
+
   test('allows once with a ready requirement and records review facts', async () => {
     const fixture = createFixture();
     const requirement = frame();
@@ -248,12 +288,67 @@ describe('managed confirm requirement binding', () => {
     );
     const review = entries[0].review as Record<string, unknown>;
     assert.equal(review.model, MODEL);
-    assert.equal(review.questionVersion, QUESTION_VERSION);
+    assert.equal(review.questionVersion, JEV_QUESTION_SET_VERSION);
     assert.equal(review.resultCode, 'approved');
     assert.equal(review.risk, 0.1);
     assert.equal(review.confidence, 0.9);
     assert.equal(typeof review.grantId, 'string');
     assert.equal(JSON.stringify(entries).includes(requirement.text), false);
+    gate.close();
+  });
+
+  test('populates matched rule guidance from the matched rule and its narrative', async () => {
+    const fixture = createFixture();
+    const requirement = frame();
+    const seen: Array<ReviewProjection['matchedRulesContext']> = [];
+    const reviewer = makeReviewer(requirement, {
+      onReview({ projection }) {
+        seen.push(projection.matchedRulesContext);
+      },
+    });
+    const gate = createHarnessGate(
+      gateOptions(fixture, ready(requirement), reviewer),
+    );
+
+    const result = await gate.preCall(call(fixture, 'call_rules'));
+
+    assert.equal(result.code, 'approved');
+    assert.deepEqual(seen, [[{
+      id: 'confirm-write',
+      narrative: 'Approved narrative for confirm-write',
+      policyClass: 'security',
+      level: 1,
+      onHit: 'confirm',
+      enforcement: 'runtime',
+    }]]);
+    gate.close();
+  });
+
+  test('omits matched rule guidance when no rule matched', async () => {
+    const fixture = createFixture();
+    const requirement = frame();
+    let guidance: ReviewProjection['matchedRulesContext'] | 'unset' = 'unset';
+    const reviewer = makeReviewer(requirement, {
+      onReview({ projection }) {
+        guidance = projection.matchedRulesContext;
+      },
+    });
+    const gate = createHarnessGate(
+      gateOptions(fixture, ready(requirement), reviewer),
+    );
+
+    const result = await gate.preCall({
+      callId: 'call_unmatched',
+      action: {
+        tool: 'write',
+        operation: 'file_write',
+        target: join(fixture.workspace, 'src/other.ts'),
+      },
+    });
+
+    assert.equal(result.code, 'approved');
+    assert.equal(guidance, undefined);
+    assert.equal(reviewer.calls, 1);
     gate.close();
   });
 

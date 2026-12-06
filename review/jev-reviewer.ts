@@ -6,14 +6,20 @@
  * handling) and adds the version, digest, calibration, deadline, scope and
  * threshold bindings the harness requires before issuing a one-shot grant.
  *
- * The reviewer can only tighten: every missing, mismatched, stale, malformed,
- * uncalibrated, refused, timed-out or low-confidence answer stops the action.
- * It never returns a general `allow`, never widens scope, and never carries a
- * requirement text, model reply, credential or target outside the workspace in
- * its result.
+ * The reviewer combines provider facts with bounded rule and retry adjustments.
+ * Every missing, mismatched, stale, malformed, uncalibrated, refused, timed-out
+ * or low-confidence answer stops the action. It never returns a general `allow`,
+ * never widens scope, and never carries a requirement text, model reply,
+ * credential or target outside the workspace in its result.
  */
 
 import { JEV_QUESTION_SET_VERSION } from '../decision/jev.ts';
+import {
+  evaluateJevRules,
+  type JevAppliedRule,
+  type JevRuleAdjustments,
+  type JevRuleCode,
+} from '../decision/jev-decision-rules.ts';
 import {
   isRequirementFrame,
   requirementFrameDigest,
@@ -40,10 +46,8 @@ export type JevReviewCode =
   | 'question_version_binding'
   | 'model_binding'
   | 'requirement_digest_binding'
+  | JevRuleCode
   | 'invalid_facts'
-  | 'mismatch'
-  | 'partial'
-  | 'unclear'
   | 'requires_review'
   | 'risk'
   | 'confidence'
@@ -66,6 +70,9 @@ export interface ManagedReviewFacts {
   readonly confidence: number;
   readonly calibrationVersion: 1;
   readonly calibrationDigest: string;
+  /** Structured audit trail only: no narrative, reply or target text. */
+  readonly appliedRules?: readonly JevAppliedRule[];
+  readonly adjustments?: JevRuleAdjustments;
 }
 
 export interface ManagedReviewRequest {
@@ -190,10 +197,10 @@ export function createJevManagedReviewer(
         return rejected('stopped', 'egress_denied');
       }
       if (projection.target === null || projection.target === OUTSIDE_WORKSPACE) {
-        return rejected('stopped', 'out_of_scope');
+        return rejected('denied', 'out_of_scope');
       }
       if (!withinDeclaredScope(requirement.declared_scope, projection.target)) {
-        return rejected('stopped', 'out_of_scope');
+        return rejected('denied', 'out_of_scope');
       }
 
       const calibrationEvidence = options.calibration;
@@ -242,6 +249,24 @@ export function createJevManagedReviewer(
                 projectId: projection.projectId,
                 capabilityId: projection.capabilityId,
                 matchedRuleIds: [...projection.matchedRuleIds],
+                ...(projection.attemptContext === undefined ? {} : {
+                  attemptContext: {
+                    priorFailures: projection.attemptContext.priorFailures,
+                    lastFailureCode: projection.attemptContext.lastFailureCode,
+                    elapsedTimeMs: projection.attemptContext.elapsedTimeMs,
+                  },
+                }),
+                ...(projection.matchedRulesContext === undefined ? {} : {
+                  matchedRulesContext: projection.matchedRulesContext.map((rule) => ({
+                    id: rule.id,
+                    narrative: rule.narrative,
+                    policyClass: rule.policyClass,
+                    level: rule.level,
+                    onHit: rule.onHit,
+                    enforcement: rule.enforcement,
+                    ...(rule.jevGuidance === undefined ? {} : { jevGuidance: rule.jevGuidance }),
+                  })),
+                }),
               },
               { requirement, signal: controller.signal },
             ),
@@ -281,6 +306,24 @@ export function createJevManagedReviewer(
         if (read === null) {
           return rejected('stopped', 'invalid_facts');
         }
+
+        // Ordered rule evaluation. Raw standard thresholds are checked against
+        // the provider values; pattern adjustments are applied only to the
+        // values later compared with configured policy thresholds. A hard
+        // level-0 deny guidance entry is handled before any standard stop.
+        const ruleEvaluation = evaluateJevRules(
+          {
+            requirementMatch: read.requirementMatch,
+            sensitiveArea: read.sensitiveArea,
+            riskScore: read.risk,
+            confidence: read.confidence,
+          },
+          projection,
+        );
+
+        const risk = clampUnit(read.risk + ruleEvaluation.adjustments.riskAdjustment);
+        const confidence = clampUnit(read.confidence + ruleEvaluation.adjustments.confidenceAdjustment);
+
         const bound: ManagedReviewFacts = Object.freeze({
           model: read.model,
           questionVersion: policy.questionVersion,
@@ -288,10 +331,12 @@ export function createJevManagedReviewer(
           requirementDigest,
           actionDigest: projection.requestDigest,
           snapshotDigest: projection.snapshotDigest,
-          risk: read.risk,
-          confidence: read.confidence,
+          risk,
+          confidence,
           calibrationVersion: 1,
           calibrationDigest: calibrationEvidence.caseSetDigest,
+          appliedRules: ruleEvaluation.appliedRules,
+          adjustments: ruleEvaluation.adjustments,
         });
 
         if (read.model !== policy.model) {
@@ -300,22 +345,40 @@ export function createJevManagedReviewer(
         if (read.requirementFrameDigest !== requirementDigest) {
           return { status: 'stopped', code: 'requirement_digest_binding', facts: bound };
         }
-        if (read.requirementMatch === 'mismatch') {
-          return { status: 'denied', code: 'mismatch', facts: bound };
+        if (ruleEvaluation.denied) {
+          return {
+            status: 'denied',
+            code: ruleEvaluation.denyingRule?.code ?? 'baseline_requirement_mismatch',
+            facts: bound,
+          };
         }
-        if (read.requirementMatch === 'partial') {
-          return { status: 'stopped', code: 'partial', facts: bound };
+        if (ruleEvaluation.stopped) {
+          return {
+            status: 'stopped',
+            code: ruleEvaluation.stoppingRule?.code ?? 'rule_low_confidence',
+            facts: bound,
+          };
         }
-        if (read.requirementMatch === 'unclear') {
-          return { status: 'stopped', code: 'unclear', facts: bound };
+
+        // Apply stricter guidance thresholds from matched rules if present.
+        let effectiveMaxRisk = policy.maxRisk;
+        let effectiveMinConfidence = policy.minConfidence;
+        if (projection.matchedRulesContext !== undefined) {
+          for (const rule of projection.matchedRulesContext) {
+            if (rule.jevGuidance === undefined) continue;
+            // Take the strictest threshold across all matched rule guidance.
+            effectiveMaxRisk = Math.min(effectiveMaxRisk, rule.jevGuidance.maxRisk);
+            effectiveMinConfidence = Math.max(effectiveMinConfidence, rule.jevGuidance.minConfidence);
+          }
         }
+
         if (read.requiresReview) {
           return { status: 'stopped', code: 'requires_review', facts: bound };
         }
-        if (read.risk > policy.maxRisk) {
+        if (risk > effectiveMaxRisk) {
           return { status: 'stopped', code: 'risk', facts: bound };
         }
-        if (read.confidence < policy.minConfidence) {
+        if (confidence < effectiveMinConfidence) {
           return { status: 'stopped', code: 'confidence', facts: bound };
         }
 
@@ -354,6 +417,7 @@ interface ReadFacts {
   readonly requirementMatch: 'match' | 'partial' | 'mismatch' | 'unclear';
   readonly risk: number;
   readonly confidence: number;
+  readonly sensitiveArea: boolean;
   readonly model: string;
   readonly requirementFrameDigest: string;
   readonly requiresReview: boolean;
@@ -382,6 +446,7 @@ function readFacts(value: unknown): ReadFacts | null {
     typeof record.model !== 'string' ||
     record.model.length === 0 ||
     typeof record.requirementFrameDigest !== 'string' ||
+    typeof record.sensitiveArea !== 'boolean' ||
     typeof record.requiresReview !== 'boolean'
   ) {
     return null;
@@ -390,6 +455,7 @@ function readFacts(value: unknown): ReadFacts | null {
     requirementMatch,
     risk,
     confidence,
+    sensitiveArea: record.sensitiveArea,
     model: record.model,
     requirementFrameDigest: record.requirementFrameDigest,
     requiresReview: record.requiresReview,
@@ -420,6 +486,10 @@ function readUnitInterval(value: unknown): number | null {
     return null;
   }
   return value;
+}
+
+function clampUnit(value: number): number {
+  return Math.min(1, Math.max(0, value));
 }
 
 function readNow(clock: () => number): number | null {

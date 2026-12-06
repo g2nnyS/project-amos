@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { Plus, Trash2, ChevronDown } from 'lucide-vue-next'
 import type { DraftRule, Field, Operator } from './model'
 import { conditionText, defaultOperatorForField, fieldOf, operatorsForField, predicate, values } from './model'
+import ConditionValuesInput from './ConditionValuesInput.vue'
 import { Button } from '@/components/ui/button'
 import { t } from '@/i18n'
 
@@ -66,10 +67,6 @@ function addCondition() {
 
 function removeCondition(index: number) {
   props.rule.predicate?.splice(index, 1)
-}
-
-function rowValues(p: NonNullable<DraftRule['predicate']>[number]): string[] {
-  return values(p)
 }
 
 const fieldLabelKey = (field: Field) => `ruleForm.conditionBuilder.fields.${field}` as const
@@ -152,18 +149,7 @@ watch(sourceDraft, () => {
                   </label>
                   <div class="field min-w-0">
                     <span class="field-label lg:sr-only">{{ t('ruleForm.conditionBuilder.valueColumn') }}</span>
-                    <div class="space-y-2">
-                      <div v-for="(_, j) in rowValues(p)" :key="j" class="value-row">
-                        <input v-model="rowValues(p)[j]" :aria-label="t('ruleForm.argLabel', { condition: i + 1, arg: j + 1 })" class="control h-9 min-w-0 flex-1" />
-                        <Button type="button" variant="outline" size="icon-sm" :title="t('ruleForm.conditionBuilder.removeValue')" :aria-label="t('ruleForm.conditionBuilder.removeValue')" @click="rowValues(p).splice(j, 1)">
-                          <Trash2 class="size-3.5" />
-                        </Button>
-                      </div>
-                      <Button type="button" variant="ghost" size="xs" class="w-full justify-start text-muted-foreground" @click="rowValues(p).push('')">
-                        <Plus class="size-3" />
-                        {{ t('ruleForm.conditionBuilder.addValue') }}
-                      </Button>
-                    </div>
+                    <ConditionValuesInput :items="values(p)" :condition="i + 1" />
                   </div>
                   <div class="condition-actions">
                     <Button type="button" variant="outline" size="icon-sm" :title="t('ruleForm.removeCondition')" :aria-label="t('ruleForm.removeCondition')" @click="removeCondition(i)">
@@ -370,11 +356,6 @@ select.control.appearance-none {
   justify-content: flex-end;
   padding-top: 18px;
 }
-.value-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 
 @media (min-width: 1024px) {
   .condition-header {
@@ -398,9 +379,6 @@ select.control.appearance-none {
   .condition-actions {
     justify-content: flex-start;
     padding-top: 0;
-  }
-  .value-row {
-    max-width: 100%;
   }
 }
 </style>
