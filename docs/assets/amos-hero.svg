@@ -66,18 +66,18 @@
     <rect x="16" y="16" width="124" height="24" rx="6" fill="#065f46" />
     <text x="78" y="32" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700">PROJECT AMOS</text>
     <text x="16" y="64" fill="#ffffff" font-size="17" font-weight="700">Govern Once, Gate &amp; Guide Live</text>
-    <text x="16" y="86" fill="#a7f3d0" font-size="12.5">1 Immutable Snapshot → 2 Runtime Projections</text>
+    <text x="16" y="86" fill="#a7f3d0" font-size="12.5">1 Policy Set → Hard Gate + Dynamic Guidance</text>
 
     <line x1="16" y1="102" x2="328" y2="102" stroke="#065f46" stroke-width="1" />
 
     <circle cx="24" cy="124" r="4" fill="#10b981" />
-    <text x="36" y="128" fill="#ecfdf5" font-size="12.5"><tspan font-weight="700" fill="#6ee7b7">deny</tspan> blocks deterministically before execution</text>
+    <text x="36" y="128" fill="#ecfdf5" font-size="12.5"><tspan font-weight="700" fill="#6ee7b7">deny</tspan> blocks pre-run; models cannot override</text>
 
     <circle cx="24" cy="150" r="4" fill="#10b981" />
-    <text x="36" y="154" fill="#ecfdf5" font-size="12.5"><tspan font-weight="700" fill="#6ee7b7">confirm</tspan> reviewed by Jev bound to live requirement</text>
+    <text x="36" y="154" fill="#ecfdf5" font-size="12.5"><tspan font-weight="700" fill="#6ee7b7">confirm</tspan> checked once against your current request</text>
 
     <circle cx="24" cy="174" r="4" fill="#10b981" />
-    <text x="36" y="178" fill="#ecfdf5" font-size="12.5"><tspan font-weight="700" fill="#6ee7b7">&lt;amos-guidance&gt;</tspan> injects only matched rules</text>
+    <text x="36" y="178" fill="#ecfdf5" font-size="12.5"><tspan font-weight="700" fill="#6ee7b7">guidance</tspan> injects only task-relevant conventions</text>
 
     <text x="16" y="196" fill="#34d399" font-size="11.5" font-weight="700">Result: Enforced boundaries without popup fatigue</text>
   </g>
@@ -92,16 +92,16 @@
   <g transform="translate(52, 332)">
     <rect width="268" height="234" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1.5" />
     <rect x="16" y="14" width="180" height="22" rx="5" fill="#0c4a6e" />
-    <text x="106" y="29" text-anchor="middle" fill="#7dd3fc" font-size="11" font-weight="700">1. HUMAN CONTROL PLANE</text>
+    <text x="106" y="29" text-anchor="middle" fill="#7dd3fc" font-size="11" font-weight="700">1. LOCAL GOVERNANCE CONSOLE</text>
 
-    <text x="16" y="58" fill="#f8fafc" font-size="15" font-weight="700">Local Console (Web / Tauri)</text>
-    <text x="16" y="80" fill="#94a3b8" font-size="12">• Multi-dimensional rule builder &amp; YAML</text>
-    <text x="16" y="100" fill="#94a3b8" font-size="12">• Policy simulation before publishing</text>
-    <text x="16" y="120" fill="#94a3b8" font-size="12">• Agent proposes (amos-skill),</text>
+    <text x="16" y="58" fill="#f8fafc" font-size="15" font-weight="700">Web UI or Desktop App</text>
+    <text x="16" y="80" fill="#94a3b8" font-size="12">• Edit rules via UI or YAML import</text>
+    <text x="16" y="100" fill="#94a3b8" font-size="12">• Test verdicts before publishing</text>
+    <text x="16" y="120" fill="#94a3b8" font-size="12">• Agent drafts proposals (amos-skill),</text>
     <text x="24" y="137" fill="#7dd3fc" font-size="12" font-weight="600">only Human approves &amp; publishes</text>
 
     <rect x="16" y="154" width="236" height="64" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1" />
-    <text x="134" y="175" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700">Atomic Workspace Artifacts</text>
+    <text x="134" y="175" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700">Published Workspace Files</text>
     <text x="134" y="194" text-anchor="middle" fill="#38bdf8" font-size="11.5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">.pi/activation.json</text>
     <text x="134" y="210" text-anchor="middle" fill="#38bdf8" font-size="11.5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">.pi/amos.managed.json</text>
   </g>
@@ -118,7 +118,7 @@
     <rect x="14" y="12" width="236" height="22" rx="5" fill="#064e3b" />
     <text x="132" y="27" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700">2A. PRE-CALL HARNESS GATE (tool_call)</text>
 
-    <text x="14" y="52" fill="#e2e8f0" font-size="12.5">Normalized <tspan font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#93c5fd">{tool, operation, target}</tspan> → Pure Engine:</text>
+    <text x="14" y="52" fill="#e2e8f0" font-size="12.5">Each tool call is checked against rules before running:</text>
 
     <!-- Verdict Pills -->
     <rect x="14" y="64" width="106" height="54" rx="6" fill="#450a0a" stroke="#ef4444" stroke-width="1" />
@@ -128,23 +128,23 @@
 
     <rect x="128" y="64" width="154" height="54" rx="6" fill="#451a03" stroke="#f59e0b" stroke-width="1" />
     <text x="205" y="82" text-anchor="middle" fill="#fcd34d" font-size="12" font-weight="700">CONFIRM → JEV</text>
-    <text x="205" y="98" text-anchor="middle" fill="#fde68a" font-size="10.5">Checks requirement v#</text>
-    <text x="205" y="111" text-anchor="middle" fill="#fde68a" font-size="10.5">+ 1-shot HMAC grant</text>
+    <text x="205" y="98" text-anchor="middle" fill="#fde68a" font-size="10.5">Checks live request</text>
+    <text x="205" y="111" text-anchor="middle" fill="#fde68a" font-size="10.5">1-shot approval</text>
 
     <rect x="290" y="64" width="82" height="54" rx="6" fill="#064e3b" stroke="#10b981" stroke-width="1" />
     <text x="331" y="82" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">ALLOW</text>
-    <text x="331" y="98" text-anchor="middle" fill="#a7f3d0" font-size="10.5">Journaled</text>
-    <text x="331" y="111" text-anchor="middle" fill="#a7f3d0" font-size="10.5">&amp; executed</text>
+    <text x="331" y="98" text-anchor="middle" fill="#a7f3d0" font-size="10.5">Logged &amp;</text>
+    <text x="331" y="111" text-anchor="middle" fill="#a7f3d0" font-size="10.5">executed</text>
   </g>
 
   <!-- Step 2B: Dynamic Guidance Injector -->
   <g transform="translate(380, 476)">
     <rect width="386" height="90" rx="10" fill="#0f172a" stroke="#a855f7" stroke-width="1.5" />
-    <rect x="14" y="12" width="268" height="22" rx="5" fill="#3b0764" />
-    <text x="148" y="27" text-anchor="middle" fill="#d8b4fe" font-size="11" font-weight="700">2B. DYNAMIC GUIDANCE INJECTOR (ADVISORY)</text>
+    <rect x="14" y="12" width="236" height="22" rx="5" fill="#3b0764" />
+    <text x="132" y="27" text-anchor="middle" fill="#d8b4fe" font-size="11" font-weight="700">2B. ON-DEMAND GUIDANCE</text>
 
-    <text x="14" y="53" fill="#e2e8f0" font-size="12">Routes conventions by area, path, task tag &amp; tokens within budget</text>
-    <text x="14" y="73" fill="#c084fc" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">&lt;amos-guidance mode="advisory"&gt;  <tspan font-family="ui-sans-serif, sans-serif" fill="#94a3b8">(never filters hard rules)</tspan></text>
+    <text x="14" y="53" fill="#e2e8f0" font-size="12">Loads only conventions matching active files &amp; tasks</text>
+    <text x="14" y="73" fill="#c084fc" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">&lt;amos-guidance&gt;  <tspan font-family="ui-sans-serif, sans-serif" fill="#94a3b8">(advisory only; never relaxes hard rules)</tspan></text>
   </g>
 
   <!-- Arrows from Step 2 to Step 3 -->
@@ -157,16 +157,16 @@
   <g transform="translate(814, 332)">
     <rect width="214" height="234" rx="10" fill="#0f172a" stroke="#64748b" stroke-width="1.5" />
     <rect x="14" y="14" width="186" height="22" rx="5" fill="#1e293b" />
-    <text x="107" y="29" text-anchor="middle" fill="#cbd5e1" font-size="11" font-weight="700">3. VERIFIABLE AUDIT TRAIL</text>
+    <text x="107" y="29" text-anchor="middle" fill="#cbd5e1" font-size="11" font-weight="700">3. AUDIT TRAIL &amp; STATUS</text>
 
-    <text x="14" y="60" fill="#f8fafc" font-size="14" font-weight="700">Sanitized JSONL Journal</text>
-    <text x="14" y="80" fill="#94a3b8" font-size="11.5">• Zero raw file contents/secrets</text>
-    <text x="14" y="98" fill="#94a3b8" font-size="11.5">• Explicit coverage records for</text>
-    <text x="22" y="114" fill="#94a3b8" font-size="11.5">unmodeled tools / shells</text>
+    <text x="14" y="60" fill="#f8fafc" font-size="14" font-weight="700">Sanitized Audit Log</text>
+    <text x="14" y="80" fill="#94a3b8" font-size="11.5">• No raw file contents or keys</text>
+    <text x="14" y="98" fill="#94a3b8" font-size="11.5">• Unsupported tools &amp; opaque</text>
+    <text x="22" y="114" fill="#94a3b8" font-size="11.5">shells explicitly flagged</text>
 
     <line x1="14" y1="132" x2="200" y2="132" stroke="#1e293b" stroke-width="1" />
 
-    <text x="14" y="154" fill="#f8fafc" font-size="14" font-weight="700">Live Runtime Receipts</text>
+    <text x="14" y="154" fill="#f8fafc" font-size="14" font-weight="700">Live Client Status</text>
     <text x="14" y="174" fill="#38bdf8" font-size="11.5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">.pi/runtime.pi.json</text>
     <text x="14" y="192" fill="#38bdf8" font-size="11.5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">.pi/runtime.opencode.json</text>
     <text x="14" y="214" fill="#6ee7b7" font-size="11.5" font-weight="600">Status: loaded | stale | never</text>
