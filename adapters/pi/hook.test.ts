@@ -171,8 +171,8 @@ test('read, write, bash, unknown and user_bash are logged without blocking', asy
   const entries = hook.entries();
   assert.equal(entries.length, 5);
 
-  assert.equal(entries[0].verdict, 'log');
-  assert.deepEqual(entries[0].matched_rule_ids, ['side_effect-1-3']);
+  assert.equal(entries[0].verdict, 'confirm');
+  assert.deepEqual(entries[0].matched_rule_ids, ['side_effect-1-3', 'ai-code-read']);
   assert.deepEqual(entries[0].action, {
     tool: 'read',
     operation: 'file_read',
@@ -237,7 +237,7 @@ test('a tool call ensures the recorder even without session_start', async (t) =>
   assert.equal(await hook.toolCall('grep', { path: grepTarget }), undefined);
 
   const entries = hook.entries();
-  assert.deepEqual(entries.map((entry) => entry.verdict), ['log', 'log']);
+  assert.deepEqual(entries.map((entry) => entry.verdict), ['confirm', 'log']);
   assert.deepEqual(entries[1].action, {
     tool: 'grep',
     operation: 'file_search',
@@ -458,7 +458,7 @@ test('strict downgrade does not affect log-only or other configuration shapes', 
   assert.equal(await hook.userBash('LOG_ONLY_COMMAND'), undefined);
   assert.deepEqual(
     hook.entries().map((entry) => entry.verdict),
-    ['log', null],
+    ['confirm', null],
   );
 });
 

@@ -97,7 +97,7 @@ npm run console:init      # 初始化 SQLite、human.token、agent.token（0600�
 npm run console:serve     # 127.0.0.1:4310；可用 --data-dir/--workspace/--port
 ```
 
-- 首次打开控制台先设置并确认登录密码（12–1024 字符）：浏览器粘贴一次 `~/.local/state/amos-governance/human.token`，Tauri 自启动服务通过私有 IPC 获取一次性设置授权；之后使用密码登录。令牌不会打印到终端。
+- 控制台支持使用 `~/.local/state/amos-governance/human.token` 中的人类令牌登录，也可选择设置并确认 12–1024 字符的密码。浏览器或复用已有服务时，设密需要人类令牌；Tauri 自启动服务通过私有 IPC 获取一次性设置授权。设密后仍可使用令牌登录；令牌不会打印到终端。
 - 项目 workspace 必须是已存在的绝对路径；发布或保存配置时原子写入
   `<workspace>/.pi/activation.json` 与 `<workspace>/.pi/amos.managed.json`。写入失败不会回滚数据库版本，控制台
   runtime 状态会显示 `never`/`stale`，不会伪装成已生效。

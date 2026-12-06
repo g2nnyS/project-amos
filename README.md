@@ -13,39 +13,37 @@
   <img src="docs/assets/amos-hero.svg" alt="Why Project Amos: Separate Human Governance from Agent Execution" width="100%">
 </p>
 
-> **If you've ever felt the pain of brittle prompt rules or approval fatigue with coding agents, please consider giving Project Amos a ⭐ Star on GitHub — it helps more builders discover and stress-test this direction.**
+> **If brittle prompt rules or approval fatigue sound all too familiar, please consider giving Project Amos a ⭐ Star on GitHub — it helps more builders discover and stress-test this direction.**
 
 ---
 
 ## Why Amos? (At a glance)
 
-| Approach | Hard Boundary Enforcement | Approval Experience | Context Window Impact | Multi-Harness Governance |
+| Approach | Boundary enforcement | Approvals | Context overhead | Cross-tool &amp; audit |
 | --- | --- | --- | --- | --- |
-| **Monolithic `AGENTS.md`** | Relies on model goodwill; ignored when the agent gets tunnel vision | None (until something breaks) | Floods every turn with all rules at once | Copy-pasted markdown files across repos |
-| **Manual "Approve?" Popups** | Depends on a human reading every prompt carefully | Approval fatigue sets in; humans end up rubber-stamping Enter | Low | Per-session ad-hoc clicks |
-| **Codex `Approve for me` (`auto_review`)** | Host sandbox + model review on sandbox boundary crossings | Model reviews escalated actions | Low | Built for Codex CLI |
-| **Project Amos** | **Deterministic 7-operator engine (`deny > confirm > log > allow`) runs first**; reviewer has zero authority to lift a `deny` | **Jev semantic reviewer** adjudicates `confirm` actions **bound to the live user requirement version** + 1-shot HMAC grant | **Same snapshot dynamically injects `<amos-guidance>`** by path, area &amp; character budget | Local SQLite console (Web / Tauri), immutable proposals, works across **Pi &amp; OpenCode V2** |
+| **Monolithic `AGENTS.md`** | Relies on model goodwill; ignored when debugging goes off the rails | None until something breaks | Floods every turn with every rule | Copy-pasted markdown files per repo |
+| **Manual "Approve?" popups** | Depends on a human reading every prompt carefully | Fatigue sets in fast; humans end up mashing Enter | Low | Ad-hoc per-session clicks, hard to trace |
+| **Codex `Approve for me`** | Sandbox inside workspace; model reviews out-of-bounds calls | Model reviews escalated calls | Low | Limited to Codex CLI |
+| **Project Amos** | **Rules run before the model**: `deny` blocks outright and no model can override it | **An isolated reviewer checks `confirm` actions once against your live request**; changing your request invalidates old grants | **Injects only task- and file-relevant conventions** instead of dumping the full playbook every turn | One local console for **Pi &amp; OpenCode**, with proposals, versions, rollback, and audit logs |
 
 ---
 
 ## What Amos gives you
 
-Amos is a locally run governance and oversight system for AI coding agents.
+Amos is a local governance and pre-execution gating system for AI coding agents that separates human policy control from agent execution:
 
-- **Humans govern**: a local console manages the global baseline and workspace projects, security rules, engineering conventions, proposals, approvals, atomic publications, versions, rollback, audit, and draft simulation.
-- **The system decides before execution**: the explicit managed harness gate evaluates normalized tool calls against the published project snapshot — `deny` blocks before the tool runs, `confirm` stops for a bounded Jev review and a one-shot grant, `allow` executes.
-- **Agents receive guidance**: the same snapshot compiles an advisory projection that injects task-relevant `<amos-guidance>` conventions without changing hard-rule verdicts.
-- **Every decision leaves a trail**: sanitized audit records and per-harness runtime receipts make coverage and gaps visible; unsupported tools and opaque shells are recorded, never silently dropped.
+- **Manage rules in one place**: curate global baselines and per-repo policies in a local console, simulate verdicts before publishing, and approve changes explicitly.
+- **Gate actions before they run**: in managed mode, tool calls hit your rules first — `deny` blocks before execution, `confirm` is checked once against your live request, and `allow` runs with a journal entry.
+- **Save context window**: engineering conventions are injected on demand for the active file and task, without altering hard rules.
+- **Keep an honest trail**: sanitized audit logs and client receipts show what actually happened, explicitly flagging unsupported tools and opaque shells.
 
-Current stage: **Harness-Layer MVP** — Vue governance console · optional Tauri desktop app · Pi & OpenCode managed gate (explicit opt-in) · default adapters log-only.
-
-> **Security boundary**: Default adapters are log-only. `managed` mode is an explicit opt-in Harness-layer gate; it has no OS sandbox, does not cover every entry or side effect, and its audit is not tamper-proof. See [Security Model](docs/security-model.md) and [Runtime Status](docs/go-no-go.md).
+> **Current stage & security boundary**: **Harness-layer MVP**. Installed adapters start in observe-only `log-only` mode; pre-execution blocking turns on only when you enable `managed` mode on a project. Amos enforces at the client plugin layer without an OS sandbox and does not mediate every external side effect. See [Security Model](docs/security-model.md) and [Runtime Status](docs/go-no-go.md).
 
 ---
 
 ## Install and verify
 
-Requires Node.js 26 and npm. Desktop development additionally needs the Rust toolchain.
+Requires Node.js 26 and npm (desktop builds additionally need the Rust toolchain):
 
 ```bash
 npm ci
@@ -64,84 +62,71 @@ npm run e2e:smoke   # requires a local Chromium executable
 ## Start the governance console
 
 ```bash
-npm run console        # build and serve the full console
+npm run console        # build and serve the console
 npm run console:serve  # serve an existing build
 npm run service        # build and serve the API only
 ```
 
-Open the emitted `http://127.0.0.1:4310` URL. Keep the `127.0.0.1` host so Host/Origin checks remain active. On first run, set and confirm the login password; a browser session pastes `human.token` once, while the Tauri-started service receives its setup authorization through private IPC. Afterwards, sign in with the password.
+Two steps to get in:
 
-The default state directory is:
+- Open the printed `http://127.0.0.1:4310` URL (keep `127.0.0.1` rather than switching to `localhost`).
+- Sign in with the token in `human.token`, or set a login password when prompted (Tauri-launched services authorize password setup automatically; token login always remains available).
 
-```text
-${XDG_STATE_HOME:-$HOME/.local/state}/amos-governance
-```
-
-It contains `governance.sqlite`, `human.token`, and `agent.token` (plus `human-password.json` after setup). Token files are owner-only `0600`; never paste tokens into chat, URLs, or logs. One `serve` instance is allowed per state directory, and a second start is rejected with `service_already_running`.
-
-For a custom port, state directory, or remote SSH tunnel, see [Local Governance](docs/local-governance.md).
+State defaults to `${XDG_STATE_HOME:-$HOME/.local/state}/amos-governance`, holding `governance.sqlite`, `human.token`, and `agent.token` (`0600` owner-only—never paste tokens into chat or logs; one service instance per state directory). For custom ports, directories, or SSH tunnels, see [Local Governance](docs/local-governance.md).
 
 ---
 
-## Use the console and author rules
+## Author and publish rules
 
-1. **Choose the governance scope.** The built-in Global Project (`global`) holds shared baseline rules inherited by every workspace project. Create a workspace project when a repository needs supplementary rules; enter its normalized absolute workspace path.
-2. **Curate rules in the UI or via YAML.** Edit rules with the console's WAF-style condition builder or import a versioned `format: amos-project-policy` YAML document. Security and engineering rules are grouped, validated against the closed 7-operator schema, and can be activated or excluded per project.
-3. **Simulate before proposing.** Use the simulation page or the editor draft panel. Quick presets fill a tool call and calculate the verdict against either the published version or an unpublished draft without executing the tool.
-4. **Publish through governance.** Submit a proposal, review the diff, approve, and publish. Publication atomically writes `<workspace>/.pi/activation.json` (P1 execution + advisory snapshot) and `<workspace>/.pi/amos.managed.json` (host projection).
-5. **Operate versions and inspect the trail.** Export YAML or JSON, inspect version history, create rollback proposals (publishing a new version without rewinding history), and review governance events and read-only observation logs (`--audit-log` at service startup) directly in the console.
+1. **Pick a scope**: keep shared baseline rules in the built-in Global Project, and create workspace projects only where a repository needs extra rules.
+2. **Edit UI or import YAML**: configure rules in the console (deny / confirm / log / advisory-only) or import a YAML policy file.
+3. **Simulate first**: test drafts or published policies against preset tool calls without running real tools.
+4. **Approve & publish**: submit a proposal, inspect the diff, and publish to update the project workspace files.
+5. **Operate versions & audit**: inspect version history, export YAML/JSON, create rollback proposals, or browse audit and observation logs.
 
-### Agent-assisted rule authoring with `amos-skill`
+### Let your coding agent help with `amos-skill`
 
-Instead of hand-writing rule tables from scratch, give your coding agent [`amos-skill`](https://github.com/g2nnyS/amos-skill) (for example, install it under `~/.claude/skills/amos-skill/` or point the agent at its `SKILL.md`):
+Instead of writing YAML by hand, point your coding agent at [`amos-skill`](https://github.com/g2nnyS/amos-skill) (install it in your client's skills folder or have the agent read its `SKILL.md`):
 
-- **What it produces**: a complete, importable `format: amos-project-policy` YAML draft for `global` or a specific workspace project (`activation`, `injection`, and 14-field `rules` covering both deterministic `deny`/`confirm`/`log` rules and `advisory_only` engineering conventions).
-- **How the draft enters Amos**:
-  1. Inspect the active schema (`GET /api/schema`) or export the current published baseline (`GET /api/projects/:id/versions/:n/export?format=yaml`) when editing an existing policy.
-  2. Import and validate the full YAML via `POST /api/projects/:id/import` (`{"yaml": "..."}`), which preserves `injection` and returns `{valid, issues, candidate}`.
-  3. Pass the returned `candidate` to `POST /api/projects/:id/validate` and `POST /api/projects/:id/simulate` (`{"candidate": ..., "action": ...}`) to verify at least one matching and one non-matching action.
-  4. When explicitly authorized, the agent can submit a proposal via `POST /api/projects/:id/proposals` using the Agent Bearer token (`agent.token`). **Approval and publication (`POST /api/proposals/:id/decision`) are always performed by a human in the console.**
+1. Your agent inspects the active schema and existing baseline, then drafts a complete policy YAML.
+2. It validates the draft and runs simulation checks on matching and non-matching actions to catch false positives early.
+3. With your permission, it submits a proposal using `agent.token`; **final approval and publication always stay with a human in the console.**
 
-Console details and API contracts: [Local Governance](docs/local-governance.md) · [Console README](web/README.md) · [`amos-skill`](https://github.com/g2nnyS/amos-skill).
+Details & API contracts: [Local Governance](docs/local-governance.md) · [Console README](web/README.md) · [`amos-skill`](https://github.com/g2nnyS/amos-skill).
 
 ---
 
-## Connect an agent harness
+## Connect an agent client (Pi / OpenCode)
 
-### 1. One-click plugin installation from the console
+1. **One-click plugin install**: open **Harness Detection** (`#/harnesses`) in the console and click **Install Amos Plugin** for **Pi** (also compatible with Oh My Pi) or **OpenCode**. You'll see a full preview before anything is written, and existing conflicting files won't be overwritten. Plugins default to observe-only mode.
+2. **Turn on project gating**: publish your project and switch it to `managed` mode to enforce rules and inject guidance before tools run. The console tracks live client sync status (`loaded` / `stale` / `never`).
 
-Open **Harness Detection** (`#/harnesses`) in the console. For any detected **Pi** or **OpenCode** installation, click **Install Amos Plugin**:
-
-- **Pi** (`~/.pi/agent/extensions/amos.js`): writes a user-level extension entry that forwards to this repository's compiled `dist/adapters/pi/index.js` and loads automatically with Pi (Oh My Pi reuses the Pi adapter).
-- **OpenCode** (`${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.jsonc`): appends the Amos plugin entry pointing at `dist/adapters/opencode-v2` with absolute `rulesPath`, `schemaPath`, and `logPath`, preserving existing plugins and comments.
-
-Before writing, the console previews the target path and exact content; existing conflicting files are never silently overwritten. Details: [Harness Discovery](docs/harness-discovery-usage.md).
-
-### 2. Project mode and host projection (`.pi/amos.managed.json`)
-
-Once a project is published, the console writes `<workspace>/.pi/activation.json` and `<workspace>/.pi/amos.managed.json`:
-
-- Both **Pi** and **OpenCode** prioritize `.pi/amos.managed.json`, which carries the resolved project mode (`log-only` or `managed`), `advisoryInjection` toggle, `configDigest`, and Jev review/workflow-gate settings configured in the console.
-- When `mode: "managed"` is active for the project, normalized file and search tool calls are evaluated before execution (`deny` blocks, `confirm` stops for Jev semantic review and a one-shot HMAC grant, `allow` executes) and `<amos-guidance>` is injected from the same snapshot.
-- On startup and tool evaluation, the adapter writes `<workspace>/.pi/runtime.pi.json` or `<workspace>/.pi/runtime.opencode.json` so the console shows whether the latest policy and configuration digest are `loaded`, `stale`, or `never` loaded.
-- Without a published project projection, adapters stay in default Stage A `log-only` observer mode (recording sanitized verdicts and coverage gaps without blocking tools).
-
-Adapter and configuration guides: [Configuration & Managed Startup](docs/configuration-one-shot.md) · [Pi Adapter Guide](docs/pi-adapter.md) · [OpenCode V2 Seam Notes](spike/README.md) · [Workflow Gate](docs/workflow-gate.md).
+Guides: [Harness Discovery](docs/harness-discovery-usage.md) · [Configuration & Managed Startup](docs/configuration-one-shot.md) · [Pi Adapter Guide](docs/pi-adapter.md) · [Workflow Gate](docs/workflow-gate.md).
 
 ---
 
 ## Optional desktop app
-
-The console can also run as a Tauri desktop app:
 
 ```bash
 npm run tauri:dev    # development; requires Rust toolchain
 npm run tauri:build  # production bundles
 ```
 
-The browser console is the primary supported path. Current desktop bundles are development-stage artifacts: without Developer ID signing and Apple notarization secrets, macOS Gatekeeper may block a downloaded DMG. Do not distribute desktop bundles until the signing and notarization workflow is completed.
+The browser console is the primary supported path. Desktop bundles are currently development builds without signing/notarization and should not be redistributed. See [src-tauri/README.md](src-tauri/README.md).
 
-Architecture and packaging details: [src-tauri/README.md](src-tauri/README.md).
+---
+
+## Integrate into your own harness
+
+To wire Amos gating, Jev review, and dynamic guidance into a custom agent harness, follow the five-step contract used by the built-in Pi and OpenCode adapters:
+
+1. Read `.pi/amos.managed.json` and `.pi/activation.json` from the workspace, failing closed on invalid files.
+2. Normalize tool calls into `{ tool, operation, target }` before execution, strip sensitive payloads, and block unmodeled tools/opaque shells in `managed` mode.
+3. Evaluate rules before execution (`log-only` records verdicts; `managed` blocks `deny`, routes `confirm` to Jev bound to the live requirement version, and journals outcomes).
+4. Inject `<amos-guidance>` conventions on demand without ever altering hard-rule verdicts.
+5. Write `.pi/runtime.<harness>.json` receipts and register your harness in console discovery.
+
+See the full API, file formats, and exported symbols in [Harness Integration Guide](docs/harness-integration.md).
 
 ---
 
@@ -151,65 +136,20 @@ Architecture and packaging details: [src-tauri/README.md](src-tauri/README.md).
 | --- | --- |
 | `npm run console` | Build backend and console, then serve |
 | `npm run console:serve` | Serve an existing build |
-| `npm run service` | Build backend and serve API only |
-| `npm run build` | Compile backend (`dist/`) and console (`dist/console/`) |
+| `npm run service` | Build and serve API only |
+| `npm run build` | Compile backend and console |
 | `npm run typecheck` | Typecheck backend and console |
-| `npm test` | Build and run backend plus console tests |
+| `npm test` | Build and run all tests |
 | `npm run e2e:smoke` | Optional real-browser acceptance run |
 | `npm run tauri:dev` | Start the desktop app in development |
 | `npm run tauri:build` | Build desktop bundles |
 
 ---
 
-## Integrate Amos directly into your own harness
-
-If you are building or maintaining an agent harness and want to integrate Amos's governance, pre-execution gating, and dynamic guidance directly, follow the same five-step contract used by the built-in Pi (`adapters/pi/`) and OpenCode V2 (`adapters/opencode-v2/`) adapters:
-
-### 1. Load the console-published workspace artifacts
-
-In the target project's workspace root, read the two files written by the governance console:
-
-- **Host projection (`<workspace>/.pi/amos.managed.json`)**: call `readHostProjection(workspace)` (`adapters/shared/host-projection.ts`). It validates the `amos-managed-host-projection` v2 contract via descriptor checks (`O_NOFOLLOW`) and returns `{ status: 'ready', projection }` with `harness: { enabled, mode: 'log-only' | 'managed', advisoryInjection }`, `activation: { snapshotPath, projectId }`, `managed` review settings, `workflowGate`, and `configDigest`. If `status === 'error'`, **fail closed** rather than silently falling back to unverified config.
-- **Activation snapshot (`<workspace>/.pi/activation.json`)**: call `loadActivationRuntime({ snapshotPath, projectId, workspace })` (`adapters/shared/activation-guidance.ts`) or `createActivationRuntime(snapshot, { projectId, workspace })` (`activation/runtime.ts`). It verifies the `amos-unified-rule-catalog` v2 digests and project/workspace identity, returning an immutable `ActivationRuntime` that exposes both `runtime.execution('runtime')` and `runtime.injectorSession(now)`.
-
-### 2. Normalize tool events into closed Action Envelopes
-
-Before a tool runs, translate your harness's native tool payload into the closed 3-field action `{ tool, operation, target }` (see `adapters/pi/normalize.ts` and `adapters/opencode-v2/normalize.ts`):
-
-- Map operations to the canonical vocabulary: `file_read`, `file_write`, `file_search`, `file_list` (plus `file_mkdir` / `file_delete` if your host mediates directory/delete operations).
-- Normalize file targets to lexical absolute paths within the session workspace; never include file contents, shell command text, URL secret values, or raw prompts in the action envelope or audit log.
-- For unsupported tools, opaque shell commands (`shell_input`), or unparseable payloads, emit an explicit coverage record (`not_evaluated`, `unknown_payload`, or `parse_error`) in `log-only` mode, and block them in `managed` mode—never treat an unevaluated tool as an implicit `allow`.
-
-### 3. Wire pre-execution evaluation and the managed gate
-
-- **In `log-only` mode**: evaluate `runtime.execution('runtime').rules` with `evaluatePolicy(action, rules, { now })` (`engine/engine.ts`) or the shared observer recorder (`adapters/shared/log-only.ts`), and append the sanitized decision record to your JSONL log without interrupting the tool call.
-- **In `managed` mode**: create a gate with `createHarnessGate` (`managed/harness.ts`), passing the verified `ActivationRuntime`, an `auditPath` outside the workspace, the session's harness-captured user requirement (`decision/requirement-registry.ts`), and the Jev semantic reviewer (`createJevSemanticReviewer` in `review/jev-reviewer.ts`):
-  - **Pre-tool hook**: call `const decision = await gate.preCall({ callId, action })`.
-    - `deny` (or any engine, snapshot, or requirement state error) returns `{ action: 'block' }` before the tool executes.
-    - `confirm` holds execution, builds a minimal bounded projection (`tool`, `operation`, workspace-relative `target`, matched rule IDs, requirement digest), invokes the Jev reviewer, verifies the response against the active `ReviewerPolicy` and requirement version, and consumes a single-use HMAC grant before returning `{ action: 'allow' }`.
-    - `allow` writes the authorization journal entry first (`host/journal.ts`) and returns `{ action: 'allow' }`.
-  - **Post-tool hook**: call `gate.recordResult(callId, 'executed' | 'failed' | 'cancelled')` so the audit journal pairs every authorized call with its outcome.
-  - **User prompt hook**: capture the human prompt into the versioned `RequirementRegistry` (`decision/requirement-registry.ts`) from the trusted user-input channel only (never from tool outputs or model text); a requirement update bumps the version and automatically invalidates in-flight reviews and unconsumed grants.
-
-### 4. Inject session-pinned `<amos-guidance>` blocks
-
-When `harness.advisoryInjection` is enabled, create one injector session per harness session via `const injector = runtime.injectorSession(now)` (`activation/injector.ts`, `injector/session.ts`):
-
-- **On user turns**: select active conventions using prompt tokens, task tags, and active path hints, render the bounded XML block (`<amos-guidance policy="..." digest="..." mode="advisory">`), append it to the system or turn context, and call `commit` once emitted so rules are deduplicated across the session.
-- **On write/edit tool calls**: derive the target path's area and attach path-matched conventions to the tool result or next turn context.
-- **Preserve non-interference**: advisory selection, prompt tokens, and character budgets must never filter `runtime.execution('runtime')` or alter a gate verdict; if injection fails, log or drop the advisory block and keep enforcement unchanged.
-
-### 5. Write the runtime receipt and register harness discovery
-
-- **Runtime receipt (`<workspace>/.pi/runtime.<harness>.json`)**: when the snapshot loads and when tool calls are evaluated, atomically write a v2 receipt (`format: "amos-harness-runtime"`, `version: 2`, `projectId`, `activationDigest`, `epoch`, `policyVersion`, `configDigest`, `harness`, `mode: "enforcing" | "log-only" | "disabled"`, `loadedAt`, `lastToolAt`; see `control-plane/runtime-status.ts`). The console reads this receipt to report whether the harness has loaded the current policy and configuration.
-- **Console detection & one-click install**: to list your harness in `#/harnesses`, add its binary probe and plugin marker check to `control-plane/harness-discovery.ts`, and add its idempotent user-level config installer to `control-plane/harness-plugin-install.ts`.
-
----
-
 ## Documentation
 
-- **Using Amos & authoring rules**: [Local Governance](docs/local-governance.md) · [Console README](web/README.md) · [Harness Discovery](docs/harness-discovery-usage.md) · [`amos-skill` (Rule Authoring Skill)](https://github.com/g2nnyS/amos-skill)
-- **Agent & harness integration**: [Configuration & Managed Startup](docs/configuration-one-shot.md) · [Pi Adapter Guide](docs/pi-adapter.md) · [OpenCode V2 Seam Notes](spike/README.md) · [Workflow Gate](docs/workflow-gate.md) · [Jev Integration](docs/jev-integration.md)
+- **Using Amos & authoring rules**: [Local Governance](docs/local-governance.md) · [Console README](web/README.md) · [Harness Discovery](docs/harness-discovery-usage.md) · [`amos-skill`](https://github.com/g2nnyS/amos-skill)
+- **Adapters & custom integration**: [Harness Integration Guide](docs/harness-integration.md) · [Configuration & Managed Startup](docs/configuration-one-shot.md) · [Pi Adapter Guide](docs/pi-adapter.md) · [OpenCode V2 Seam Notes](spike/README.md) · [Workflow Gate](docs/workflow-gate.md) · [Jev Integration](docs/jev-integration.md)
 - **Status and safety**: [Security Model](docs/security-model.md) · [Runtime Status](docs/go-no-go.md) · [Product Closure](docs/product-closure.md) · [Implementation Status](docs/product-gap-plan.md)
 - **Architecture and decisions**: [Product Scope](docs/product-design.md) · [Project Activation](docs/project-activation.md) · [Harness Gate ADR](docs/adr-harness-gate.md) · [Decisions](docs/decisions.md)
 - **Contributing**: [CONTRIBUTING.md](CONTRIBUTING.md)
@@ -218,12 +158,6 @@ When `harness.advisoryInjection` is enabled, create one injector session per har
 
 ## Inspiration & Support
 
-Inspired by Katelyn Lesse's writing on the engineering challenges of multi-agent systems and the wide-open problem space of agent authorization.
-
-If Project Amos resonates with the challenges you face running coding agents in production or daily development, please **give the repository a ⭐ Star** and share your feedback or edge cases in Issues.
-
----
-
-## License
+Inspired by Katelyn Lesse's writing on the engineering challenges of multi-agent systems and the wide-open problem space of agent authorization. If Project Amos resonates with you, consider giving it a ⭐ Star or sharing your use case in Issues.
 
 Licensed under the [Apache License, Version 2.0](LICENSE).

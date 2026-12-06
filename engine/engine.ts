@@ -23,6 +23,12 @@ export interface MatchedRule {
   policy_class: PolicyClass;
   enforcement: Enforcement;
   on_hit: HitVerdict;
+  jevGuidance?: {
+    readonly riskTolerance: 'low' | 'medium' | 'high';
+    readonly minConfidence: number;
+    readonly maxRisk: number;
+    readonly rationale: string;
+  };
 }
 
 export interface PolicyDecision {
@@ -34,7 +40,7 @@ export interface PolicyDecision {
 }
 
 export interface EvaluationOptions {
-  defaultVerdict?: 'allow' | 'deny';
+  defaultVerdict?: 'allow' | 'deny' | 'confirm';
 }
 
 interface Action {
@@ -61,6 +67,12 @@ interface Rule {
   on_hit: HitVerdict;
   expires_at: number | null;
   predicate: Predicate[] | null;
+  jevGuidance?: {
+    readonly riskTolerance: 'low' | 'medium' | 'high';
+    readonly minConfidence: number;
+    readonly maxRisk: number;
+    readonly rationale: string;
+  };
 }
 
 const RULE_FIELDS = [
@@ -78,6 +90,7 @@ const RULE_FIELDS = [
   'probe',
   'policy_class',
   'enforcement',
+  'jevGuidance',
 ] as const;
 
 const SOURCE_FIELDS = ['repo', 'rev', 'path', 'section', 'lines', 'quote'] as const;
@@ -156,7 +169,7 @@ function errorDecision(): PolicyDecision {
   };
 }
 
-function validateOptions(value: unknown): 'allow' | 'deny' {
+function validateOptions(value: unknown): 'allow' | 'deny' | 'confirm' {
   if (value === undefined) {
     return 'allow';
   }
@@ -168,8 +181,8 @@ function validateOptions(value: unknown): 'allow' | 'deny' {
   if (defaultVerdict === undefined) {
     return 'allow';
   }
-  if (defaultVerdict !== 'allow' && defaultVerdict !== 'deny') {
-    throw new Error('defaultVerdict must be allow or deny');
+  if (defaultVerdict !== 'allow' && defaultVerdict !== 'deny' && defaultVerdict !== 'confirm') {
+    throw new Error('defaultVerdict must be allow, deny or confirm');
   }
   return defaultVerdict;
 }
@@ -178,7 +191,7 @@ function evaluateInternal(
   action: unknown,
   table: unknown,
   now: number,
-  defaultVerdict: 'allow' | 'deny',
+  defaultVerdict: 'allow' | 'deny' | 'confirm',
 ): PolicyDecision {
   try {
     if (typeof now !== 'number' || !Number.isFinite(now)) {
@@ -206,6 +219,7 @@ function evaluateInternal(
           policy_class: rule.policy_class,
           enforcement: rule.enforcement,
           on_hit: rule.on_hit,
+          ...(rule.jevGuidance === undefined ? {} : { jevGuidance: rule.jevGuidance }),
         });
         if (verdict === null || VERDICT_RANK[rule.on_hit] > VERDICT_RANK[verdict]) {
           verdict = rule.on_hit;
@@ -351,6 +365,45 @@ function validateRule(value: unknown): Rule {
     throw new Error('probe must be non-empty');
   }
 
+  // jevGuidance is optional; if present, validate its structure
+  let jevGuidance: Rule['jevGuidance'];
+  if ('jevGuidance' in value && value.jevGuidance !== undefined && value.jevGuidance !== null) {
+    const guidance = value.jevGuidance;
+    if (!isRecord(guidance)) {
+      throw new Error('jevGuidance must be an object');
+    }
+    assertExactKeys(guidance, ['riskTolerance', 'minConfidence', 'maxRisk', 'rationale'], 'jevGuidance');
+    
+    const riskTolerance = guidance.riskTolerance;
+    if (riskTolerance !== 'low' && riskTolerance !== 'medium' && riskTolerance !== 'high') {
+      throw new Error('jevGuidance.riskTolerance must be "low", "medium", or "high"');
+    }
+    
+    const minConfidence = guidance.minConfidence;
+    if (typeof minConfidence !== 'number' || minConfidence < 0 || minConfidence > 1) {
+      throw new Error('jevGuidance.minConfidence must be a number between 0 and 1');
+    }
+    
+    const maxRisk = guidance.maxRisk;
+    if (typeof maxRisk !== 'number' || maxRisk < 0 || maxRisk > 1) {
+      throw new Error('jevGuidance.maxRisk must be a number between 0 and 1');
+    }
+    
+    const rationale = guidance.rationale;
+    if (typeof rationale !== 'string' || rationale.trim().length === 0) {
+      throw new Error('jevGuidance.rationale must be a non-empty string');
+    }
+    
+    jevGuidance = Object.freeze({
+      riskTolerance,
+      minConfidence,
+      maxRisk,
+      rationale,
+    });
+  } else {
+    jevGuidance = undefined;
+  }
+
   return {
     id,
     dimension,
@@ -360,6 +413,7 @@ function validateRule(value: unknown): Rule {
     on_hit: onHit,
     expires_at: expiresAt,
     predicate,
+    ...(jevGuidance === undefined ? {} : { jevGuidance }),
   };
 }
 

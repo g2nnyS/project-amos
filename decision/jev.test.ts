@@ -199,13 +199,15 @@ test('sends the fixed versioned questions, model, action, and caller context', a
     questions: unknown;
   };
 
-  assert.equal(JEV_QUESTION_SET_VERSION, 'jev-questions/v2');
+  assert.equal(JEV_QUESTION_SET_VERSION, 'jev-questions/v3');
   assert.equal(body.model, 'jev-latest');
   assert.deepEqual(body.state, {
     action: ACTION,
     context: CONTEXT,
     requirement: requirementEgressProjection(FRAME),
   });
+  const state = body.state as { context: AssessmentContext };
+  assert.equal(Object.hasOwn(state.context, 'attemptContext'), false);
   assert.deepEqual(body.questions, JEV_QUESTIONS);
 
   const questions = body.questions as typeof JEV_QUESTIONS;
@@ -219,6 +221,32 @@ test('sends the fixed versioned questions, model, action, and caller context', a
 
   // The adapter adds no secrets to state or body.
   assert.equal(rawBody.includes(API_KEY), false);
+});
+
+test('passes attemptContext through the Jev request state unchanged', async () => {
+  let capturedInit: RequestInit | undefined;
+  const fetchImpl = (async (
+    _input: RequestInfo | URL,
+    init?: RequestInit,
+  ): Promise<Response> => {
+    capturedInit = init;
+    return jsonResponse(validPayload());
+  }) as typeof fetch;
+
+  const attemptContext = {
+    priorFailures: 2,
+    lastFailureCode: 'timeout',
+    elapsedTimeMs: 1_500,
+  } as const;
+  const context: AssessmentContext = { ...CONTEXT, attemptContext };
+
+  await makeProvider(fetchImpl).assess(ACTION, context, ASSESSMENT_INPUT);
+
+  const body = JSON.parse(String(capturedInit?.body)) as {
+    state: { context: AssessmentContext };
+  };
+  assert.deepEqual(body.state.context, context);
+  assert.deepEqual(body.state.context.attemptContext, attemptContext);
 });
 
 test('redacts the action target before sending state to the hosted service', async () => {

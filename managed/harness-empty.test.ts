@@ -13,7 +13,7 @@ import {
 import type { VersionedRule } from '../activation/types.ts';
 import { createHarnessGate } from './harness.ts';
 
-test('a legal empty runtime projection allows an audited call without inventing rules', (t) => {
+test('a legal empty runtime projection requires review without inventing rules', (t) => {
   const root = mkdtempSync(join('/tmp/opencode', 'amos-empty-gate-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const workspace = join(root, 'workspace');
@@ -71,10 +71,10 @@ test('a legal empty runtime projection allows an audited call without inventing 
       },
     })
     .then((result) => {
-      assert.equal(result.action, 'allow');
-      assert.equal(result.code, 'allowed');
+      assert.equal(result.action, 'block');
+      assert.equal(result.code, 'review_unavailable');
+      assert.equal(result.review, 'unavailable');
       assert.deepEqual(result.matchedRuleIds, []);
-      assert.equal(gate.recordResult('call-empty-1', 'executed'), true);
       gate.close();
     });
 });

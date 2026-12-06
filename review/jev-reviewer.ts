@@ -6,11 +6,11 @@
  * handling) and adds the version, digest, calibration, deadline, scope and
  * threshold bindings the harness requires before issuing a one-shot grant.
  *
- * The reviewer can only tighten: every missing, mismatched, stale, malformed,
- * uncalibrated, refused, timed-out or low-confidence answer stops the action.
- * It never returns a general `allow`, never widens scope, and never carries a
- * requirement text, model reply, credential or target outside the workspace in
- * its result.
+ * The reviewer combines provider facts with bounded rule and retry adjustments.
+ * Every missing, mismatched, stale, malformed, uncalibrated, refused, timed-out
+ * or low-confidence answer stops the action. It never returns a general `allow`,
+ * never widens scope, and never carries a requirement text, model reply,
+ * credential or target outside the workspace in its result.
  */
 
 import { JEV_QUESTION_SET_VERSION } from '../decision/jev.ts';
@@ -40,6 +40,7 @@ export type JevReviewCode =
   | 'question_version_binding'
   | 'model_binding'
   | 'requirement_digest_binding'
+  | 'baseline_violation'
   | 'invalid_facts'
   | 'mismatch'
   | 'partial'
@@ -66,6 +67,10 @@ export interface ManagedReviewFacts {
   readonly confidence: number;
   readonly calibrationVersion: 1;
   readonly calibrationDigest: string;
+  /** Reserved: may be populated by future rule evaluation. */
+  readonly appliedRules?: unknown[];
+  /** Reserved: may be populated by future rule evaluation. */
+  readonly adjustments?: unknown;
 }
 
 export interface ManagedReviewRequest {
@@ -242,6 +247,23 @@ export function createJevManagedReviewer(
                 projectId: projection.projectId,
                 capabilityId: projection.capabilityId,
                 matchedRuleIds: [...projection.matchedRuleIds],
+                ...(projection.attemptContext === undefined ? {} : {
+                  attemptContext: {
+                    priorFailures: projection.attemptContext.priorFailures,
+                    lastFailureCode: projection.attemptContext.lastFailureCode,
+                    elapsedTimeMs: projection.attemptContext.elapsedTimeMs,
+                  },
+                }),
+                ...(projection.matchedRulesContext === undefined ? {} : {
+                  matchedRulesContext: projection.matchedRulesContext.map((rule) => ({
+                    id: rule.id,
+                    narrative: rule.narrative,
+                    policyClass: rule.policyClass,
+                    level: rule.level,
+                    onHit: rule.onHit,
+                    enforcement: rule.enforcement,
+                  })),
+                }),
               },
               { requirement, signal: controller.signal },
             ),
@@ -281,6 +303,43 @@ export function createJevManagedReviewer(
         if (read === null) {
           return rejected('stopped', 'invalid_facts');
         }
+
+        // Deterministic calibration on top of the provider's facts. Rule
+        // guidance can raise risk for security rules and lower risk for a
+        // transient engineering retry; sustained non-transient retries lower
+        // confidence. The adjusted values are the ones bound and audited.
+        const matchedRules = projection.matchedRulesContext ?? [];
+        const retry = projection.attemptContext;
+        const temporaryFailure =
+          retry !== undefined &&
+          (retry.lastFailureCode === 'timeout' ||
+            retry.lastFailureCode === 'network_error');
+
+        let risk = read.risk;
+        if (matchedRules.some((rule) => rule.policyClass === 'security')) {
+          risk += 0.3;
+        }
+        if (
+          temporaryFailure &&
+          retry !== undefined &&
+          retry.priorFailures >= 2 &&
+          retry.priorFailures <= 5 &&
+          matchedRules.some((rule) => rule.policyClass === 'engineering')
+        ) {
+          risk -= 0.2;
+        }
+        risk = clampUnit(risk);
+
+        let confidence = read.confidence;
+        if (
+          retry !== undefined &&
+          retry.priorFailures > 5 &&
+          !temporaryFailure
+        ) {
+          confidence -= 0.2;
+        }
+        confidence = clampUnit(confidence);
+
         const bound: ManagedReviewFacts = Object.freeze({
           model: read.model,
           questionVersion: policy.questionVersion,
@@ -288,12 +347,19 @@ export function createJevManagedReviewer(
           requirementDigest,
           actionDigest: projection.requestDigest,
           snapshotDigest: projection.snapshotDigest,
-          risk: read.risk,
-          confidence: read.confidence,
+          risk,
+          confidence,
           calibrationVersion: 1,
           calibrationDigest: calibrationEvidence.caseSetDigest,
         });
 
+        if (
+          matchedRules.some(
+            (rule) => rule.level === 0 && rule.onHit === 'deny',
+          )
+        ) {
+          return { status: 'denied', code: 'baseline_violation', facts: bound };
+        }
         if (read.model !== policy.model) {
           return { status: 'stopped', code: 'model_binding', facts: bound };
         }
@@ -312,10 +378,22 @@ export function createJevManagedReviewer(
         if (read.requiresReview) {
           return { status: 'stopped', code: 'requires_review', facts: bound };
         }
-        if (read.risk > policy.maxRisk) {
+        // Apply stricter guidance thresholds from matched rules if present.
+        let effectiveMaxRisk = policy.maxRisk;
+        let effectiveMinConfidence = policy.minConfidence;
+        if (matchedRules.length > 0) {
+          for (const rule of matchedRules) {
+            if (rule.jevGuidance === undefined) continue;
+            // Take the strictest threshold across all matched rule guidance.
+            effectiveMaxRisk = Math.min(effectiveMaxRisk, rule.jevGuidance.maxRisk);
+            effectiveMinConfidence = Math.max(effectiveMinConfidence, rule.jevGuidance.minConfidence);
+          }
+        }
+
+        if (risk > effectiveMaxRisk) {
           return { status: 'stopped', code: 'risk', facts: bound };
         }
-        if (read.confidence < policy.minConfidence) {
+        if (confidence < effectiveMinConfidence) {
           return { status: 'stopped', code: 'confidence', facts: bound };
         }
 
@@ -420,6 +498,10 @@ function readUnitInterval(value: unknown): number | null {
     return null;
   }
   return value;
+}
+
+function clampUnit(value: number): number {
+  return Math.min(1, Math.max(0, value));
 }
 
 function readNow(clock: () => number): number | null {

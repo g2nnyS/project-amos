@@ -165,12 +165,13 @@ function statusClass(isSelected: boolean): string {
 
 .rules-category-rule {
   width: 1%;
-  white-space: nowrap;
+  min-width: 9rem;
+  white-space: normal;
 }
 
 .rules-category-link {
-  display: inline-block;
-  max-width: 260px;
+  display: block;
+  max-width: 100%;
   text-align: left;
   border: 0;
   background: transparent;
@@ -188,6 +189,7 @@ function statusClass(isSelected: boolean): string {
   font-size: 12px;
   font-weight: 500;
   word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .rules-category-description {
