@@ -182,7 +182,23 @@
         },
         "probe": { "type": "string", "minLength": 1 },
         "policy_class": { "enum": ["security", "engineering"] },
-        "enforcement": { "enum": ["runtime", "ci", "server", "advisory"] }
+        "enforcement": { "enum": ["runtime", "ci", "server", "advisory"] },
+        "jevGuidance": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["riskTolerance", "minConfidence", "maxRisk", "rationale"],
+              "properties": {
+                "riskTolerance": { "enum": ["low", "medium", "high"] },
+                "minConfidence": { "type": "number", "minimum": 0, "maximum": 1 },
+                "maxRisk": { "type": "number", "minimum": 0, "maximum": 1 },
+                "rationale": { "type": "string", "minLength": 1 }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
       },
       "additionalProperties": false,
       "allOf": [

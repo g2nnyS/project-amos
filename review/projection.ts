@@ -35,6 +35,18 @@ export interface RetryContext {
   readonly elapsedTimeMs: number;
 }
 
+/** Guidance for Jev semantic assessment when this rule is matched. */
+export interface JevGuidance {
+  /** Risk tolerance: "low" = stricter, "medium" = balanced, "high" = forgiving. */
+  readonly riskTolerance: 'low' | 'medium' | 'high';
+  /** Minimum confidence threshold for approval (0..1). */
+  readonly minConfidence: number;
+  /** Maximum acceptable risk score (0..1). */
+  readonly maxRisk: number;
+  /** Human-readable rationale for these thresholds. */
+  readonly rationale: string;
+}
+
 /** Bounded rule guidance forwarded to the reviewer alongside matched rule ids. */
 export interface MatchedRuleContext {
   readonly id: string;
@@ -43,6 +55,8 @@ export interface MatchedRuleContext {
   readonly level: number;
   readonly onHit: HitVerdict;
   readonly enforcement: Enforcement;
+  /** Guidance for Jev's semantic evaluation. Present only when rule carries guidance. */
+  readonly jevGuidance?: JevGuidance;
 }
 
 export interface ReviewProjectionInput {
@@ -123,6 +137,7 @@ const MAX_PATH_CHARACTERS = 4_096;
 const MAX_RULE_IDS = 128;
 const MAX_NARRATIVE_CHARACTERS = 2_048;
 const MAX_RULE_LEVEL = 255;
+const MAX_RATIONALE_CHARACTERS = 1_024;
 const MATCHED_RULE_CONTEXT_FIELDS = [
   'id',
   'narrative',
@@ -130,6 +145,7 @@ const MATCHED_RULE_CONTEXT_FIELDS = [
   'level',
   'onHit',
   'enforcement',
+  'jevGuidance',
 ] as const;
 const POLICY_CLASSES: readonly PolicyClass[] = ['security', 'engineering'];
 const HIT_VERDICTS: readonly HitVerdict[] = ['deny', 'confirm', 'log'];
@@ -299,8 +315,17 @@ export function readMatchedRulesContext(
     ) {
       throw new ReviewError('invalid_input');
     }
+    const jevGuidance = readJevGuidance(record.jevGuidance);
     entries.push(
-      Object.freeze({ id, narrative, policyClass, level, onHit, enforcement }),
+      Object.freeze({
+        id,
+        narrative,
+        policyClass,
+        level,
+        onHit,
+        enforcement,
+        ...(jevGuidance === null ? {} : { jevGuidance }),
+      }),
     );
   }
   return Object.freeze(entries);
@@ -420,6 +445,41 @@ function readSafeInteger(value: unknown): number {
     throw new ReviewError('invalid_input');
   }
   return value;
+}
+
+/** Validate optional Jev guidance and return a frozen copy, or null. */
+function readJevGuidance(value: unknown): Readonly<JevGuidance> | null {
+  if (value === undefined) {
+    return null;
+  }
+  if (typeof value !== 'object' || value === null) {
+    throw new ReviewError('invalid_input');
+  }
+  const record = readRecord(value);
+  assertExactFields(record, ['riskTolerance', 'minConfidence', 'maxRisk', 'rationale']);
+
+  const riskTolerance = record.riskTolerance;
+  if (riskTolerance !== 'low' && riskTolerance !== 'medium' && riskTolerance !== 'high') {
+    throw new ReviewError('invalid_input');
+  }
+
+  const minConfidence = record.minConfidence;
+  if (typeof minConfidence !== 'number' || minConfidence < 0 || minConfidence > 1) {
+    throw new ReviewError('invalid_input');
+  }
+
+  const maxRisk = record.maxRisk;
+  if (typeof maxRisk !== 'number' || maxRisk < 0 || maxRisk > 1) {
+    throw new ReviewError('invalid_input');
+  }
+
+  const rationale = readBoundedText(
+    record.rationale,
+    MAX_RATIONALE_CHARACTERS,
+    true,
+  );
+
+  return Object.freeze({ riskTolerance, minConfidence, maxRisk, rationale });
 }
 
 function readRequirementEgress(value: unknown): 'allowed' | 'denied' {
