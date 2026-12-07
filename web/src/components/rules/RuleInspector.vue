@@ -120,6 +120,15 @@ const activationLabel = computed(() => {
               </li>
             </ul>
           </div>
+          <div v-if="rule.jevGuidance" data-e2e-jev-guidance>
+            <p class="field-label">{{ t('ruleFields.jevGuidance') }}</p>
+            <dl class="mt-1.5 grid grid-cols-2 gap-3">
+              <div><dt class="text-[11px] text-muted-foreground">{{ t('ruleFields.jevRiskTolerance') }}</dt><dd>{{ t(`ruleValues.riskTolerance.${rule.jevGuidance.riskTolerance}`) }}</dd></div>
+              <div><dt class="text-[11px] text-muted-foreground">{{ t('ruleFields.jevMinConfidence') }}</dt><dd class="tabular">{{ rule.jevGuidance.minConfidence }}</dd></div>
+              <div><dt class="text-[11px] text-muted-foreground">{{ t('ruleFields.jevMaxRisk') }}</dt><dd class="tabular">{{ rule.jevGuidance.maxRisk }}</dd></div>
+              <div class="col-span-2"><dt class="text-[11px] text-muted-foreground">{{ t('ruleFields.jevRationale') }}</dt><dd class="whitespace-pre-wrap break-words leading-relaxed">{{ rule.jevGuidance.rationale }}</dd></div>
+            </dl>
+          </div>
         </TabsContent>
         <TabsContent value="execution" class="mt-0 space-y-4 text-xs">
           <dl class="grid grid-cols-2 gap-3">
