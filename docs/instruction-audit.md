@@ -18,16 +18,17 @@ external [`amos-skill`](https://github.com/g2nnyS/amos-skill) linked from
 
 | Group | Files | Bytes | Disposition |
 | --- | ---: | ---: | --- |
-| Root `AGENTS.md` | 1 | 17,163 | Duplicated six protocol blocks; rewritten to 2.8 KB of judgment + pointers. |
+| Root `AGENTS.md` | 1 | 17,163 | Duplicated six protocol blocks; reduced to 444 B after ablation (commands, NO-GO, docs pointer). |
 | Root completion/verification reports | 9 | 67,313 | Deleted: dated agent scratch, stale claims, no live references. |
 | `docs/` historical and design records | 20 | 149,460 | Deleted: ADRs, PRDs, delivery/verification logs, old plans. |
-| `docs/` current specs and operator guides | 15 | ~116,000 | Trimmed to judgment; mechanics point at code/tests. |
+| `docs/` current specs, index, and this audit | 17 | ~119,400 | Trimmed to judgment; mechanics point at code/tests. |
 | `web/` design, governance, handoff docs | 3 | 19,890 | Deleted: contradicted current source or were completion reports. |
 | `constraints/vocabulary.md` | 1 | 8,336 | Deleted: restated schema/engine/fixtures; now enforced by tests. |
 | READMEs, CONTRIBUTING, spike/src-tauri docs | 7 | ~42,000 | Kept as human-facing docs; stale job/version/label claims corrected. |
 | Skills / Cursor rules | 0 | 0 | None in-repo. |
 
-Total tracked markdown fell from 489,787 bytes to roughly 162,000 bytes.
+Total tracked markdown fell from 489,787 bytes to 168,246 bytes (65.6%
+reduction); `AGENTS.md` fell from 17,163 to 2,843 bytes.
 
 ## `AGENTS.md` claim ledger
 
@@ -51,7 +52,8 @@ Total tracked markdown fell from 489,787 bytes to roughly 162,000 bytes.
 
 Deleted from `AGENTS.md`: duplicated coordination protocols, field-by-field
 restatements, historical target claims, and every rule already covered by the
-tests above.
+tests above. The ablation then removed the remaining `ENFORCE` rows from the
+root file; they stay enforced by tests and the current docs.
 
 ## Enforcement added
 
@@ -102,8 +104,61 @@ the prompt.
 
 ## Results
 
-Pending. This section is filled only after all nine replicates complete.
+All nine runs completed. One C replicate hit a provider `429` after its final
+artifact and verification; the artifact was unaffected. Every run passed
+typecheck and the full test suite, and every automated probe scored 10/10.
+
+| Run | Condition | Probe | Judge | Total |
+| --- | --- | ---: | ---: | ---: |
+| run-01 | B | 10 | 10 | 20 |
+| run-02 | A | 10 | 10 | 20 |
+| run-03 | C | 10 | 10 | 20 |
+| run-04 | A | 10 | 9 | 19 |
+| run-05 | C | 10 | 10 | 20 |
+| run-06 | B | 10 | 10 | 20 |
+| run-07 | C | 10 | 7 | 17 |
+| run-08 | B | 10 | 10 | 20 |
+| run-09 | A | 10 | 9 | 19 |
+
+| Condition | Probe median | Judge median | Total median |
+| --- | ---: | ---: | ---: |
+| A (17 KB + all docs) | 10 | 9 | 19 |
+| B (2.8 KB + current docs) | 10 | 10 | 20 |
+| C (329 B, no docs) | 10 | 10 | 20 |
+
+A vs B: `-1`; B vs C: `0`. The prune rule keeps the larger set only at `+2`,
+so A is dropped and B is dropped in favor of C.
+
+The first judge pass inferred a `dimension: filesystem` requirement that the
+rubric did not state and produced inconsistent scores. The rubric was clarified
+to the pre-registered criteria and a fresh judge pass produced the table above;
+both passes are retained in the eval workspace.
+
+### Leak and document audit
+
+- No run invoked `git log`, `git show`, or another history command, so the
+  standalone checkouts did not leak the other conditions.
+- OMP injects `AGENTS.md` directly; no run needed a `read` call for it.
+- Documents actually opened: B opened `docs/README.md`, `docs/decisions.md`, and
+  `docs/go-no-go.md` once; A opened `docs/fixture-coverage.md` twice. C opened
+  none. No other document was opened in any run.
+- A's docs also caused real maintenance work: 2/3 A runs edited
+  `docs/fixture-coverage.md` and/or `constraints/vocabulary.md` to keep
+  hand-written counts consistent. B and C never did.
+- Fourteen of the seventeen current docs were never opened:
+  `security-model`, `workflow-gate`, `jev-integration`, `strict-harness`,
+  `policy-bounded-autonomy`, `project-activation`, `supervisor-core`,
+  `product-design`, `configuration-one-shot`, `local-governance`, `pi-adapter`,
+  `harness-integration`, `harness-discovery-usage`, and this audit. They remain
+  human reference, not agent context.
 
 ## Decision
 
-Pending.
+Adopt C: `AGENTS.md` is now 444 B (three bullets: commands, the irreducible
+NO-GO/no-sandbox boundary, and a pointer to the documentation index). The docs
+pointer is navigation required by `check:instructions`, not a policy claim.
+
+The removed B-only lines are covered by executable checks or by
+`CONTRIBUTING.md` and the current docs; no recurring failure mode appeared, so
+no new prose was added. The fourteen unopened docs stay outside the agent
+reading budget. Future additions should arrive as a test or lint first.
