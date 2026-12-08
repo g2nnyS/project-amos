@@ -1,10 +1,6 @@
 # Amos 产品设计：一个激活集，拦截与注入两个投影
 
-状态：**目标设计，2026-11-02 修订；不是已实现能力清单。** 本轮只更新设计和文档，不迁移配置、不启用安全强制执行。当前实现与十一项差距的证据、实施顺序和验收见 [差距闭环](product-gap-plan.md)。安全运行期仍为 **NO-GO**。
-
-> **2026-11-05 实现补充**：限定范围 Harness 层 MVP 已交付并验证：Vue 控制台发布 P1 项目快照，真实 Pi `managed` 会话消费同一快照执行 deny/confirm/allow，confirm 经独立 reviewer + 一次性授权，advisory 同源注入，并写 runtime 报告供控制台读取。它不是 OS 沙箱，默认仍 log-only；完整范围与证据见 [MVP 交付](mvp-delivery.md)。（历史：该条描述 2026-11-05 状态，confirm 的 reviewer 已于 2026-11-07 迁移到 Jev，见下条。）
-
-> **2026-11-07 实现补充**：受管 `confirm` 的语义 reviewer 是 Jev（`review/jev-reviewer.ts`），不再有独立 HTTP reviewer 服务；requirement 生命周期落 `decision/requirement-registry.ts`（版本化、受保护状态文件、新版本使旧审查与未消费 grant 失效）；reviewer 配置改为停止式迁移（旧 `endpoint`/`model`/`apiKeyEnv` 形状返回 `reviewer_migration_required`，不隐式放行）。安全运行期仍为 **NO-GO**：普通插件保持 Stage A log-only，本轮没有 OS 隔离、完整中介、远端分支保护或同 UID 防篡改。
+状态：**目标设计，2026-11-02 修订；不是已实现能力清单。** 当前实现状态与边界以 [当前决策](decisions.md) 和 [运行期状态](go-no-go.md) 为准。安全运行期仍为 **NO-GO**。
 
 ## 1. 产品承诺与边界
 
@@ -200,7 +196,7 @@ Python/Rust/TypeScript 语义不靠路径、正则或模型猜测。受保护 ru
 5. 发布失败留住最后有效版本；schema 升级先做带 WAL 一致性处理的备份/恢复演练。回退是服务认证的版本操作，不让 Agent 自选旧数据库或旧导出文件。
 6. managed reviewer 配置是停止式迁移：旧 `endpoint`/`model`/`apiKeyEnv` 形状不再被接受，控制面发布返回 `reviewer_migration_required`，adapter 以 `amos_managed_reviewer_migration_required` 阻断；已存旧配置可读取和发布，但投影 `review: null`，由人单次 PATCH 原地迁移。缺配置、不可读或无效时 confirm 保持停止，不隐式放行。
 
-GUI/SQLite 不先于可验证的宿主边界冒充安全能力；可独立演示配置管理，但必须显示“未接管执行”。下一份运行代码 PR 只做一个可运行切片，顺序与通过线见 [差距闭环](product-gap-plan.md)。
+GUI/SQLite 不先于可验证的宿主边界冒充安全能力；可独立演示配置管理，但必须显示“未接管执行”。下一份运行代码 PR 只做一个可运行切片，顺序与通过线以 [当前决策](decisions.md) 为准。
 
 ## 11. Codex 接入与适配能力
 

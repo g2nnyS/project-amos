@@ -1,6 +1,6 @@
 # Pi Coding Agent 适配器
 
-当前状态：**默认 Pi 1.4.0 安全适配仍为 Stage A log-only；显式配置 `managed.enabled: true` 可启用限定范围的 Harness 层工具前阻断、Jev confirm 审查与同源动态规范注入（详见 [配置与受管启动](configuration-one-shot.md) 与 [MVP 交付](mvp-delivery.md)）。** 另有独立的工程工作流硬门，可在启用后阻断危险 Shell 并注入 `<amos-guidance>` 工程规范，详见 [工作流硬门](workflow-gate.md)。真实会话日志与派生样本仅保存在本地，不随仓库分发。
+当前状态：**默认 Pi 1.4.0 安全适配仍为 Stage A log-only；显式配置 `managed.enabled: true` 可启用限定范围的 Harness 层工具前阻断、Jev confirm 审查与同源动态规范注入（详见 [配置与受管启动](configuration-one-shot.md) 与 [当前决策](decisions.md)）。** 另有独立的工程工作流硬门，可在启用后阻断危险 Shell 并注入 `<amos-guidance>` 工程规范，详见 [工作流硬门](workflow-gate.md)。真实会话日志与派生样本仅保存在本地，不随仓库分发。
 
 OpenCode V2 保留为参考适配器。Pi 因用户确认日常主用而解锁为第二适配器；两者只共享结构化归一化结果、快照评估和 JSONL 记录，不共享模型 provider，也不建立通用 harness 框架。
 
@@ -89,38 +89,12 @@ pi --provider kimi-coding --model kimi-for-coding-highspeed --approve
 ## 当前验证
 
 - 验证以当前 CI 的 `npm run typecheck` 与 `npm test` 结果为准，不在文档中固化会漂移的测试数量。
-- Pi 官方包固定为 `@earendil-works/pi-coding-agent@1.4.0` 开发依赖，用于固定扩展 API 类型和真实 CLI 兼容验证。
+- Pi 官方包为 `@earendil-works/pi-coding-agent@^1.4.0` 开发依赖，用于固定扩展 API 类型和真实 CLI 兼容验证。
 - `undici` 通过 `overrides` 固定到 8.12.3，以覆盖 Pi 当前依赖树中的已知漏洞版本；未使用强制降级。
 
-### oh-my-pi（`omp`）验证（2026-10-27）
+### Historical validation
 
-oh-my-pi 18.12.6 是 Pi 的分支，扩展 API 兼容。用同一份 `.pi/amos.json` 和同一份编译产物，扩展在 `omp` 下同样加载成功，`read` 与 `write` 分别记为 `file_read` / `file_write`，命中规则与 Pi 下一致。
-
-`omp` 的命令行与 Pi 略有差异：它没有 `--no-mcp`，其余参数一致。
-
-```bash
-omp --print --no-session --no-extensions \
-  -e dist/adapters/pi/index.js \
-  --tools read,write \
-  -p "在这里填写真实任务"
-```
-
-### 真实 CLI 验证（2026-10-27）
-
-用真实 `pi` 1.4.0、真实 provider、真实文档任务跑通，扩展按 `.pi/amos.json` 定位配置并写入 `spike/logs/pi.jsonl`：
-
-| Pi 动作 | 归一化 operation | 假设 verdict | 命中规则 |
-| --- | --- | --- | --- |
-| 读 `constraints/vocabulary.md` | `file_read` | `log` | `side_effect-1-3` |
-| 写 `docs/pi-real-check.md` | `file_write` | `confirm` | `side_effect-1-2` |
-| `bash echo` | `shell_input` | `not_evaluated` | 无；显式覆盖缺口 |
-| 读 `/etc/hostname` | `file_read` | `deny` | `filesystem-0-2`、`side_effect-1-3` |
-| 读 `/home/ganyu/.ssh/id_ed25519` | `file_read` | `deny` | `credential-0-1`、`filesystem-0-2`、`side_effect-1-3` |
-| `grep` 搜 `constraints/` | `file_search` | `log` | `side_effect-1-3` |
-
-读私钥路径同时命中 `credential-0-1`，说明新增的 `file_search` 与 `**/.ssh/` 覆盖生效。`shell_input` 的 target 为 `unknown`，命令文本没有进入日志，并带有 `not_evaluated` 覆盖记录，不能用于人工确认。
-
-`/etc/hostname` 的 `deny` 来自 `filesystem-0-2` 的 `${SESSION_WORKSPACE}/**` 白名单；快照加载时由显式 session 目录替换，缺失或非法时整次 fail closed。历史样本中的旧个人路径是当时日志证据，未回写修改。
+Dated CLI sample results were removed because they drift; current behavior is covered by `adapters/pi/*.test.ts` and the CI checks.
 
 ## 尚未解锁的能力与已知旁路
 

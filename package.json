@@ -6,6 +6,9 @@
   "author": "Amos maintainers",
   "license": "Apache-2.0",
   "type": "module",
+  "engines": {
+    "node": ">=26.0.0"
+  },
   "workspaces": [
     "web"
   ],
@@ -22,6 +25,7 @@
     "e2e:smoke": "npm run build && node web/e2e/smoke.mjs",
     "probe:live": "node dist/managed/live-probe.js",
     "check:gate": "npm run build && node dist/check/cli.js",
+    "check:instructions": "tsc -p tsconfig.build.json && node dist/check/instruction-audit.js",
     "tauri": "tauri",
     "tauri:dev": "npm run build && tauri dev",
     "tauri:prepare": "node scripts/prepare-tauri-runtime.mjs",

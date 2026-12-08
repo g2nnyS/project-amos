@@ -3,7 +3,7 @@
 ## 范围与边界
 
 本轮实现单机、单人使用的真实治理服务与中文 Web 控制台：内置 Global Project、工作区项目、规则继承、不可变提案、人类审批、原子发布、历史版本、回滚提案、YAML 导入导出与审计。
-服务端使用 Node 26 内置 HTTP 与 SQLite，不引入 HTTP 框架或 ORM；`web/` 中的 Vue 治理工作台在构建时编译为静态资源，由同一服务提供。登录后默认进入 Global Project，可直接维护由所有工作区项目继承的全局规则；已保存的项目偏好仍优先恢复。项目边界、规则矩阵、检查器、提案、版本和审计均来自真实治理 API，没有营收、计费或模拟业务数据；界面与数据限制见 [前端交接](../web/FRONTEND-HANDOFF.md)。
+服务端使用 Node 26 内置 HTTP 与 SQLite，不引入 HTTP 框架或 ORM；`web/` 中的 Vue 治理工作台在构建时编译为静态资源，由同一服务提供。登录后默认进入 Global Project，可直接维护由所有工作区项目继承的全局规则；已保存的项目偏好仍优先恢复。项目边界、规则矩阵、检查器、提案、版本和审计均来自真实治理 API，没有营收、计费或模拟业务数据；界面与数据限制见 [控制台说明](../web/README.md)。
 数据库与凭据默认存放于工作区外。它是本地治理产品，不是已完成的受信控制面：同 UID Agent 仍可读取凭据或改写存储。
 安全适配器继续 Stage A `log-only`；发布不修改仓库规则 YAML，也不是单次工具调用授权。写入的激活与 managed 产物须由助手重新加载，实际状态以运行回执为准。
 
@@ -117,7 +117,7 @@ human 可创建项目、提案、审批和撤回；agent 只能读取、校验�
 | POST | `/api/setup` | `{password,setupGrant?或token?或proof?}`；受信首次设置；已有密码返回 409 |
 | POST | `/api/login` | `{method:"password",password}`、`{method:"system",proof}` 或 `{token}` → 新 human 会话；轮换会话 ID 和 CSRF |
 | POST | `/api/logout` | 撤销服务端会话 |
-| GET | `/api/status` | `{mode:'log-only', enforcement:false, trustBoundary:false}` 与可选计数 |
+| GET | `/api/status` | `{mode:'managed-opt-in', enforcement:true, defaultEnabled:false, trustBoundary:false}` 与可选计数 |
 | GET/POST | `/api/projects` | 列表（内置 Global Project 始终首位）/ `{name,workspace}` 创建尚未配置的工作区项目 |
 | GET | `/api/projects/:id` | Project |
 | GET | `/api/projects/:id/policy` | PublishedVersion 或 null |

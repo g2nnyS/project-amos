@@ -54,32 +54,32 @@ const TYPESCRIPT_BASE = definePack({
     {
       id: 'ts-strict-esm',
       text: 'Use strict TypeScript ESM on Node 26 in a single npm package; do not add a second language or build system.',
-      source: 'docs/decisions.md #4',
+      source: 'docs/decisions.md',
     },
     {
       id: 'ts-explicit-extensions',
       text: 'Use relative imports with explicit `.ts` extensions; compiled JavaScript is what harnesses load.',
-      source: 'AGENTS.md Commands',
+      source: 'AGENTS.md',
     },
     {
       id: 'ts-rebuild',
       text: 'Run the build after TypeScript changes; tests execute compiled files under `dist/`, not TypeScript sources.',
-      source: 'AGENTS.md Commands',
+      source: 'AGENTS.md',
     },
     {
       id: 'ts-node-test',
       text: 'Write tests with the built-in `node:test` runner and keep test files compiled to `dist/`; do not add a separate TS test runner.',
-      source: 'AGENTS.md Tests',
+      source: 'AGENTS.md',
     },
     {
       id: 'ts-narrow-types',
       text: 'Prefer explicit, narrow types and validated inputs over unchecked casts, `any`, or implicit trust in caller data.',
-      source: 'tsconfig.json strict',
+      source: 'tsconfig.json',
     },
     {
       id: 'ts-no-new-frameworks',
       text: 'Do not introduce web frameworks, ORMs, LLM SDKs, expression evaluators, or unapproved runtime dependencies.',
-      source: 'docs/decisions.md #5',
+      source: 'docs/decisions.md',
     },
   ],
   keywords: [
@@ -107,32 +107,32 @@ const ENGINE = definePack({
     {
       id: 'engine-pure',
       text: 'Keep `engine/` pure: no filesystem, network, model, harness, or wall-clock I/O; accept an injected clock.',
-      source: 'AGENTS.md Architecture invariants',
+      source: 'AGENTS.md',
     },
     {
       id: 'engine-precedence',
       text: 'Preserve `deny > confirm > log > allow` including same-tier deny, and keep evaluation fail-closed.',
-      source: 'AGENTS.md Architecture invariants',
+      source: 'AGENTS.md',
     },
     {
       id: 'engine-frozen-operators',
       text: 'The seven predicate operators are frozen; do not add regex routing, custom DSLs, or one-off operators.',
-      source: 'AGENTS.md Architecture invariants',
+      source: 'AGENTS.md',
     },
     {
       id: 'engine-verdict-fields',
       text: 'Only `predicate`, `on_hit`, and `ttl` affect verdicts; `scope`, `owner`, `level`, `policy_class`, and `enforcement` are validated metadata.',
-      source: 'AGENTS.md Architecture invariants',
+      source: 'AGENTS.md',
     },
     {
       id: 'engine-loader-validation',
       text: 'Keep schema and vocabulary validation in the loader; the verdict hot path reads an immutable in-memory snapshot.',
-      source: 'docs/decisions.md #3, #6',
+      source: 'docs/decisions.md',
     },
     {
       id: 'engine-lexical-targets',
       text: 'File targets are lexically normalized absolute paths; do not add realpath or TOCTOU claims to the hot path.',
-      source: 'AGENTS.md Architecture invariants',
+      source: 'AGENTS.md',
     },
   ],
   keywords: [
@@ -164,27 +164,27 @@ const ADAPTERS = definePack({
     {
       id: 'adapters-own-normalization',
       text: 'Adapters own harness payload normalization; keep harness-specific shapes out of the engine and shared core.',
-      source: 'AGENTS.md Architecture invariants',
+      source: 'AGENTS.md',
     },
     {
       id: 'adapters-log-only',
       text: 'Security policy is Stage A log-only with hypothetical verdicts. A separate opt-in workflow gate may block or hold work; never conflate them.',
-      source: 'AGENTS.md Current security boundary',
+      source: 'AGENTS.md',
     },
     {
       id: 'adapters-no-sensitive-logs',
       text: 'Never log file contents, shell command text, URL secret values, credentials, or raw hostile payloads.',
-      source: 'AGENTS.md Architecture invariants',
+      source: 'AGENTS.md',
     },
     {
       id: 'adapters-coverage',
       text: 'Record explicit coverage (`unknown_payload`, `not_evaluated`) for unsupported or opaque actions; never silently skip them.',
-      source: 'docs/decisions.md Current implementation constraints',
+      source: 'docs/decisions.md',
     },
     {
       id: 'adapters-per-harness-lifecycle',
       text: 'Keep deny, confirm, permission UI, and event lifecycle per harness; do not build a model-provider abstraction or add a third harness.',
-      source: 'docs/decisions.md Current implementation constraints',
+      source: 'docs/decisions.md',
     },
   ],
   keywords: [
@@ -220,7 +220,7 @@ const SUPERVISOR = definePack({
     {
       id: 'supervisor-process-local-fences',
       text: 'Fences rely on process-local object identity; they do not survive IPC and must not be serialized as tokens.',
-      source: 'AGENTS.md Architecture invariants',
+      source: 'AGENTS.md',
     },
     {
       id: 'supervisor-not-authorization',
@@ -264,17 +264,17 @@ const DECISION = definePack({
     {
       id: 'decision-engine-authoritative',
       text: 'The deterministic engine stays authoritative; Jev is an optional semantic sensor that may tighten but never relax a verdict.',
-      source: 'docs/decisions.md #11',
+      source: 'docs/decisions.md',
     },
     {
       id: 'decision-fail-closed',
       text: 'When policy requires an assessment, model failure, refusal, timeout, or low confidence must fail closed.',
-      source: 'docs/security-model.md Decision-model integration',
+      source: 'docs/security-model.md',
     },
     {
       id: 'decision-strict-egress',
       text: 'Send only the sanitized action projection: no file contents, shell text, URL secrets, credentials, userinfo, or fragments.',
-      source: 'AGENTS.md Architecture invariants',
+      source: 'AGENTS.md',
     },
     {
       id: 'decision-context-not-redacted',
@@ -284,12 +284,12 @@ const DECISION = definePack({
     {
       id: 'decision-no-fallback',
       text: 'Use an explicit default model and allowlist; never fall back automatically to another model or provider.',
-      source: 'workflow gate constraints',
+      source: 'docs/workflow-gate.md',
     },
     {
       id: 'decision-human-confirmation',
       text: 'Engineering concerns raised by a model require human confirmation; they do not approve or block work by themselves.',
-      source: 'workflow gate constraints',
+      source: 'docs/workflow-gate.md',
     },
   ],
   keywords: [
@@ -322,22 +322,22 @@ const DEPENDENCIES = definePack({
     {
       id: 'deps-approved-core',
       text: 'Core runtime dependencies are Ajv, YAML, and picomatch only; do not add unapproved packages.',
-      source: 'docs/decisions.md #5',
+      source: 'docs/decisions.md',
     },
     {
       id: 'deps-no-heavy-stack',
       text: 'Do not add web frameworks, ORMs, LLM SDKs, expression engines, or a second language runtime.',
-      source: 'docs/decisions.md #5',
+      source: 'docs/decisions.md',
     },
     {
       id: 'deps-pi-dev-only',
       text: 'Keep the Pi package as a pinned adapter development dependency; core code must not import Pi providers.',
-      source: 'docs/decisions.md #5',
+      source: 'docs/decisions.md',
     },
     {
       id: 'deps-lockfile',
       text: 'Commit manifest and lockfile changes together and install with `npm ci`; do not hand-edit `dist/`.',
-      source: 'AGENTS.md Commands',
+      source: 'AGENTS.md',
     },
     {
       id: 'deps-review',
@@ -347,7 +347,7 @@ const DEPENDENCIES = definePack({
     {
       id: 'deps-frozen-config',
       text: 'Do not change `package.json`, `tsconfig`, or build scripts as a side effect of an unrelated change.',
-      source: 'repository scope',
+      source: 'docs/decisions.md',
     },
   ],
   keywords: [
@@ -388,7 +388,7 @@ const WORKFLOW = definePack({
     {
       id: 'workflow-log-only',
       text: 'Describe security policy as Stage A log-only. The separate engineering workflow gate may block or hold work but is not a security boundary or tamper-proof audit.',
-      source: 'AGENTS.md Current security boundary',
+      source: 'AGENTS.md',
     },
     {
       id: 'workflow-no-real-enforcement',
@@ -398,22 +398,22 @@ const WORKFLOW = definePack({
     {
       id: 'workflow-human-review',
       text: 'Security-sensitive changes require explicit human review; agents propose and never self-approve.',
-      source: 'CONTRIBUTING.md Security and review policy',
+      source: 'CONTRIBUTING.md',
     },
     {
       id: 'workflow-server-controls',
       text: 'Protected branches, force-push prevention, and release authority belong to the Git host; branch names are metadata, not authorization.',
-      source: 'docs/decisions.md #10',
+      source: 'docs/decisions.md',
     },
     {
       id: 'workflow-shared-writable-domain',
       text: 'Policy, audit, and snapshot files share the agent writable domain; append-only and owner-only modes are not tamper-proof.',
-      source: 'AGENTS.md Current security boundary',
+      source: 'AGENTS.md',
     },
     {
       id: 'workflow-unknown-danger',
       text: 'Unknown or dangerous operations must fail toward confirmation or denial, never silent allow.',
-      source: 'workflow gate constraints',
+      source: 'docs/workflow-gate.md',
     },
   ],
   keywords: [

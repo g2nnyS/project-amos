@@ -121,9 +121,9 @@ Required CI jobs:
 - `Pull request title convention` (pull requests only)
 - `Analyze JavaScript/TypeScript`
 - `Dependency review` (pull requests only)
-- `Package (linux)`, `Package (windows)`, `Package (macos)`
+- `Package (linux-x64)`, `Package (linux-arm64)`, `Package (windows)`, `Package (macos)`
 
-`Package` builds unsigned Electron installers and uploads them as workflow artifacts. Signing and notarization credentials are supplied only by the release process.
+`Package` builds unsigned Tauri bundles and uploads them as workflow artifacts. Signing and notarization credentials are supplied only by the release process.
 
 ## Security and review policy
 
