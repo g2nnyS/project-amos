@@ -195,6 +195,22 @@ function parseJsonc(path: string): unknown {
   return JSON.parse(raw);
 }
 
+function checkGuidanceSources(): void {
+  const path = join(ROOT, 'guidance', 'packs.ts');
+  if (!existsSync(path)) {
+    fail('guidance/packs.ts is missing');
+    return;
+  }
+  const sources = [...read(path).matchAll(/source:\s*'([^']+)'/g)].map((match) => match[1]);
+  if (sources.length === 0) fail('guidance/packs.ts has no citations');
+  for (const source of sources) {
+    const target = source.split(/\s+/)[0];
+    if (!existsSync(join(ROOT, target))) {
+      fail(`guidance source does not resolve to a file: ${source}`);
+    }
+  }
+}
+
 function checkConfig(pkg: PackageJson): void {
   const opencodePath = join(ROOT, 'opencode.jsonc');
   if (!existsSync(opencodePath)) {
@@ -292,6 +308,7 @@ function main(): void {
 
   const pkg = JSON.parse(read(join(ROOT, 'package.json'))) as PackageJson;
   checkCommandReferences(markdownFiles, pkg);
+  checkGuidanceSources();
   checkConfig(pkg);
 
   if (failures.length > 0) {

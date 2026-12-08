@@ -125,15 +125,3 @@ test('supervisor core stays unwired from adapters and execution modules', () => 
   }
 });
 
-test('guidance pack citations point at files that exist', () => {
-  const text = read('guidance/packs.ts');
-  const sources = [...text.matchAll(/source:\s*'([^']+)'/g)].map((match) => match[1]);
-  assert.ok(sources.length > 0);
-  for (const source of sources) {
-    const path = source.split(/\s+/)[0];
-    assert.ok(
-      existsSync(join(ROOT, path)),
-      `guidance source does not resolve to a file: ${source}`,
-    );
-  }
-});
