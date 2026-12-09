@@ -150,8 +150,8 @@ npm run tauri:build  # 生产构建
 
 - **日常使用与规则**：[本地治理控制台](docs/local-governance.md) · [前端说明](web/README.md) · [Harness 探测](docs/harness-discovery-usage.md) · [`amos-skill`](https://github.com/g2nnyS/amos-skill)
 - **客户端与自建接入**：[自建 Harness 接入指南](docs/harness-integration.md) · [配置与受管启动](docs/configuration-one-shot.md) · [Pi 适配器](docs/pi-adapter.md) · [OpenCode V2 笔记](spike/README.md) · [工作流硬门](docs/workflow-gate.md) · [Jev 语义接入](docs/jev-integration.md)
-- **安全与项目状态**：[安全模型](docs/security-model.md) · [运行期状态](docs/go-no-go.md) · [产品闭环](docs/product-closure.md) · [实现状态](docs/product-gap-plan.md)
-- **架构与决策记录**：[产品范围](docs/product-design.md) · [项目激活](docs/project-activation.md) · [Harness gate ADR](docs/adr-harness-gate.md) · [决策记录](docs/decisions.md)
+- **安全与项目状态**：[安全模型](docs/security-model.md) · [运行期状态](docs/go-no-go.md) · [当前决策](docs/decisions.md)
+- **架构与决策记录**：[产品范围](docs/product-design.md) · [项目激活](docs/project-activation.md) · [文档索引](docs/README.md)
 - **参与贡献**：[CONTRIBUTING.md](CONTRIBUTING.md)
 
 ---

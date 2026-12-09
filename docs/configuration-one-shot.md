@@ -2,7 +2,7 @@
 
 状态：本地 Harness 层 MVP。控制台、SQLite、P1 快照发布和 Pi managed 拦截
 已接通；**不是 OS 沙箱**，默认 managed 关闭，安全敏感实现仍
-`pending-human-review`。范围与证据见 [MVP 交付](mvp-delivery.md)。
+`pending-human-review`。当前边界见 [当前决策](decisions.md)。
 
 ## 1. 单一事实源
 

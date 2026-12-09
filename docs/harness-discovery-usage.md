@@ -17,7 +17,7 @@
 | Oh My Pi | 当前支持 | 安装探测；Pi 兼容，复用 Pi 适配器 |
 | Codex | 未来支持 | 仅安装探测 |
 | Claude Code | 未来支持 | 仅安装探测 |
-| DSH | 未来支持 | 仅安装探测；未来以 DSH 插件形式支持 |
+| DeepSeek Harness | 未来支持 | 仅安装探测；未来以 DeepSeek Harness 插件形式支持 |
 
 每行提供两个独立状态：
 
@@ -117,9 +117,9 @@ API：`GET /api/harnesses/plugin?harness=pi|opencode` 返回预览；`POST /api/
     },
     {
       "id": "dsh",
-      "name": "DSH",
+      "name": "DeepSeek Harness",
       "support": "future",
-      "supportNote": "未来以 DSH 插件形式支持",
+      "supportNote": "未来以 DeepSeek Harness 插件形式支持",
       "detected": false,
       "managed": false,
       "path": null,

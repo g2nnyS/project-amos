@@ -107,6 +107,7 @@ Run the same checks as CI before requesting review:
 npm ci
 npm run typecheck
 npm test
+npm run check:instructions
 ```
 
 - Both `npm run typecheck` and `npm test` must pass. CI is authoritative.
@@ -116,14 +117,14 @@ npm test
 
 Required CI jobs:
 
-- `Typecheck and test (Node 26)`
+- `Typecheck and test (Node 26)` (also runs `npm run check:gate` and `npm run check:instructions`)
 - `Branch name convention` (pull requests only)
 - `Pull request title convention` (pull requests only)
 - `Analyze JavaScript/TypeScript`
 - `Dependency review` (pull requests only)
-- `Package (linux)`, `Package (windows)`, `Package (macos)`
+- `Package (linux-x64)`, `Package (linux-arm64)`, `Package (windows)`, `Package (macos)`
 
-`Package` builds unsigned Electron installers and uploads them as workflow artifacts. Signing and notarization credentials are supplied only by the release process.
+`Package` builds unsigned Tauri bundles and uploads them as workflow artifacts. Signing and notarization credentials are supplied only by the release process.
 
 ## Security and review policy
 
