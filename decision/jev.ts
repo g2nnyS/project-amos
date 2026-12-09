@@ -204,7 +204,8 @@ export function createJevAssessmentProvider(config: JevConfig): AssessmentProvid
           // The endpoint is operator configuration frozen at construction, not
           // request data: `validateEndpoint` already rejects plaintext remote
           // hosts, userinfo, queries, and fragments. Tool targets and action
-          // context never reach this URL, so there is no request-forgery path.
+          // context do not determine this URL. Do not follow redirects away
+          // from the validated endpoint.
           response = await fetchImpl(endpoint, {
             method: 'POST',
             headers: {
@@ -214,6 +215,7 @@ export function createJevAssessmentProvider(config: JevConfig): AssessmentProvid
             },
             body,
             signal: controller.signal,
+            redirect: 'error',
           });
         } catch (error) {
           if (timedOut) {
