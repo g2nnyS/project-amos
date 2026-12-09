@@ -150,8 +150,8 @@ See the full API, file formats, and exported symbols in [Harness Integration Gui
 
 - **Using Amos & authoring rules**: [Local Governance](docs/local-governance.md) · [Console README](web/README.md) · [Harness Discovery](docs/harness-discovery-usage.md) · [`amos-skill`](https://github.com/g2nnyS/amos-skill)
 - **Adapters & custom integration**: [Harness Integration Guide](docs/harness-integration.md) · [Configuration & Managed Startup](docs/configuration-one-shot.md) · [Pi Adapter Guide](docs/pi-adapter.md) · [OpenCode V2 Seam Notes](spike/README.md) · [Workflow Gate](docs/workflow-gate.md) · [Jev Integration](docs/jev-integration.md)
-- **Status and safety**: [Security Model](docs/security-model.md) · [Runtime Status](docs/go-no-go.md) · [Product Closure](docs/product-closure.md) · [Implementation Status](docs/product-gap-plan.md)
-- **Architecture and decisions**: [Product Scope](docs/product-design.md) · [Project Activation](docs/project-activation.md) · [Harness Gate ADR](docs/adr-harness-gate.md) · [Decisions](docs/decisions.md)
+- **Status and safety**: [Security Model](docs/security-model.md) · [Runtime Status](docs/go-no-go.md) · [Decisions](docs/decisions.md)
+- **Architecture and decisions**: [Product Scope](docs/product-design.md) · [Project Activation](docs/project-activation.md) · [Documentation Index](docs/README.md)
 - **Contributing**: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ---

@@ -51,6 +51,9 @@ jobs:
       - name: Language check gate
         run: npm run check:gate
 
+      - name: Instruction audit
+        run: npm run check:instructions
+
   branch-name:
     name: Branch name convention
     # Pull requests only; push events have no head branch to validate.
