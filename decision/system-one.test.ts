@@ -47,6 +47,8 @@ test('posts the selected allowed model to the OpenRouter System One endpoint', a
 
   const result = await transport.request(REQUEST);
   assert.equal(url, 'https://openrouter.ai/api/v1/systemone');
+  assert.equal(init?.method, 'POST');
+  assert.equal(init?.redirect, 'error');
   assert.equal(result.model, `${MODEL}-20261014`);
   const headers = new Headers(init?.headers);
   assert.equal(headers.get('authorization'), `Bearer ${API_KEY}`);
