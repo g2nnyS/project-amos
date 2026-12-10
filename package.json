@@ -38,8 +38,6 @@
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^1.4.0",
-    "@opencode/plugin": "2.2.5",
-    "@opencode/sdk": "2.2.5",
     "@tauri-apps/cli": "^2.12.4",
     "@types/node": "^26.6.5",
     "@types/picomatch": "^4.0.3",
