@@ -21,6 +21,10 @@ here is not a current specification.
 | [pi-adapter.md](pi-adapter.md) | human | Pi adapter setup and observed behavior. |
 | [harness-integration.md](harness-integration.md) | human | Contract for wiring Amos into another harness. |
 | [harness-discovery-usage.md](harness-discovery-usage.md) | human | Console harness discovery and plugin installation guide. |
+| [cryptography-guide.md](cryptography-guide.md) | human | Comparison of snapshot signing algorithms. |
+| [rsa4096-signing.md](rsa4096-signing.md) | human | RSA-4096 signing examples and key management notes. |
+| [improvements-production-ready.md](improvements-production-ready.md) | human | Proposed snapshot and Jev audit improvements, not a release decision. |
+| [implementation-summary.md](implementation-summary.md) | human | Implementation notes on signing and audit trails; go-no-go.md governs readiness. |
 | [instruction-audit.md](instruction-audit.md) | historical | Instruction inventory, enforcement conversion, and ablation evidence. |
 
 ## Reading budget

@@ -30,6 +30,7 @@
     "storage/**/*.ts",
     "strict/**/*.ts",
     "supervisor/**/*.ts",
+    "tests/**/*.ts",
     "workflow/**/*.ts"
   ],
   "exclude": [

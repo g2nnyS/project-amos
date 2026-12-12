@@ -1,16 +1,14 @@
-/**
- * Tests for production-ready improvements.
- *
- * Tests the core issues fixed:
- * 1. Jev decisions are fully traceable
- * 2. Snapshots are signed and verified
- * 3. Audit logs are immutable
- * 4. All decisions are recorded
- */
-
 import assert from 'node:assert/strict';
-import { describe, it, before, after } from 'node:test';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { describe, it, type TestContext } from 'node:test';
+import {
+  appendFileSync,
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  writeFileSync,
+  symlinkSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
@@ -28,7 +26,7 @@ import {
   type JevAuditRecord,
 } from '../decision/jev-audit.ts';
 
-describe('production-ready improvements', () => {
+describe('activation snapshots and Jev audit records', () => {
   describe('snapshot signing and verification', () => {
     it('signs a snapshot and verifies it successfully', () => {
       const { publicKey, privateKey } = generateConsoleKeypair();
@@ -127,14 +125,11 @@ describe('production-ready improvements', () => {
         nonce: generateNonce(),
       });
 
-      // Wait for TTL to expire
-      return new Promise<void>((resolve) => {
-        setTimeout(() => {
-          const verified = verifyAndExtractSnapshot(signed);
-          assert.equal(verified, null, 'expired snapshot should be rejected');
-          resolve();
-        }, 10);
+      // Inject the clock at the exact expiry boundary instead of sleeping.
+      const verified = verifyAndExtractSnapshot(signed, {
+        now: () => signed.issuedAt + signed.ttlMs,
       });
+      assert.equal(verified, null, 'expired snapshot should be rejected');
     });
 
     it('prevents replay attacks with nonce tracking', () => {
@@ -177,218 +172,42 @@ describe('production-ready improvements', () => {
   });
 
   describe('jev audit journal', () => {
-    let tempDir: string;
-    let journal: JevAuditJournal;
+    function makeJournal(t: TestContext): {
+      tempDir: string;
+      journal: JevAuditJournal;
+    } {
+      const tempDir = mkdtempSync(join(tmpdir(), 'amos-audit-'));
+      t.after(() => rmSync(tempDir, { recursive: true, force: true }));
+      return { tempDir, journal: new JevAuditJournal({ auditDir: tempDir }) };
+    }
 
-    before(() => {
-      tempDir = mkdtempSync('/tmp/amos-audit-');
-      journal = new JevAuditJournal({ auditDir: tempDir });
-    });
+    function makeAuditRecord(
+      options: {
+        sessionId?: string;
+        startedAt?: number;
+        approved?: boolean;
+      } = {},
+    ): JevAuditRecord {
+      const assessmentId = createAssessmentId();
+      const startedAt = options.startedAt ?? Date.now();
+      const approved = options.approved ?? true;
+      const status = approved ? 'approved' : 'denied';
+      const confidence = approved ? 0.9 : 0.5;
 
-    after(() => {
-      rmSync(tempDir, { recursive: true, force: true });
-    });
-
-    it('appends and retrieves an audit record', async () => {
-      const record: JevAuditRecord = {
+      return {
         format: JEV_AUDIT_FORMAT,
         version: JEV_AUDIT_VERSION,
-        assessmentId: createAssessmentId(),
-        sessionId: 'sess-1',
+        assessmentId,
+        sessionId: options.sessionId ?? 'sess-1',
         projectId: 'proj-1',
-        startedAt: Date.now(),
-        completedAt: Date.now() + 100,
+        startedAt,
+        completedAt: startedAt + 100,
         durationMs: 100,
         request: {
           format: JEV_AUDIT_FORMAT,
           version: JEV_AUDIT_VERSION,
-          assessmentId: createAssessmentId(),
-          timestamp: Date.now(),
-          questionVersion: 'jev-questions/v3',
-          policyDigest: 'sha256:policy',
-          requirementDigest: 'sha256:req',
-          actionDigest: 'sha256:action',
-          snapshotDigest: 'sha256:snapshot',
-          payload: {
-            questionVersion: 'jev-questions/v3',
-            questions: ['intent', 'match'],
-            requirementDigest: 'sha256:req',
-            actionDigest: 'sha256:action',
-            snapshotDigest: 'sha256:snapshot',
-          },
-        },
-        response: {
-          format: JEV_AUDIT_FORMAT,
-          version: JEV_AUDIT_VERSION,
-          assessmentId: createAssessmentId(),
-          timestamp: Date.now(),
-          responseCode: 200,
-          rawResponse: {
-            intent: 'feature',
-            requirementMatch: 'match',
-            sensitiveArea: false,
-            irreversible: false,
-            riskScore: 0.3,
-            confidence: 0.9,
-            requiresReview: false,
-            model: 'jev-latest',
-          },
-        },
-        interpretation: {
-          format: JEV_AUDIT_FORMAT,
-          version: JEV_AUDIT_VERSION,
-          assessmentId: createAssessmentId(),
-          timestamp: Date.now(),
-          thresholds: {
-            minConfidence: 0.8,
-            maxRisk: 0.5,
-            sensitiveArea: 1.0,
-            irreversible: 1.0,
-            nearThresholdMargin: 0.1,
-          },
-          checks: [
-            {
-              name: 'confidence',
-              expected: 0.8,
-              actual: 0.9,
-              passed: true,
-              weight: 'critical',
-            },
-          ],
-          verdict: {
-            status: 'approved',
-            primaryReason: 'all_checks_passed',
-          },
-          finalScores: {
-            confidence: 0.9,
-            risk: 0.3,
-            adjustedForRetry: false,
-          },
-        },
-      };
-
-      await journal.append(record);
-
-      const retrieved = await journal.get(record.assessmentId);
-      assert(retrieved);
-      assert.equal(retrieved.assessmentId, record.assessmentId);
-      assert.equal(retrieved.sessionId, 'sess-1');
-    });
-
-    it('searches by criteria', async () => {
-      const now = Date.now();
-
-      // Add multiple records
-      for (let i = 0; i < 5; i++) {
-        const id = createAssessmentId();
-        const record: JevAuditRecord = {
-          format: JEV_AUDIT_FORMAT,
-          version: JEV_AUDIT_VERSION,
-          assessmentId: id,
-          sessionId: i < 3 ? 'sess-1' : 'sess-2',
-          projectId: 'proj-1',
-          startedAt: now + i * 1000,
-          completedAt: now + i * 1000 + 100,
-          durationMs: 100,
-          request: {
-            format: JEV_AUDIT_FORMAT,
-            version: JEV_AUDIT_VERSION,
-            assessmentId: id,
-            timestamp: now,
-            questionVersion: 'jev-questions/v3',
-            policyDigest: 'sha256:policy',
-            requirementDigest: 'sha256:req',
-            actionDigest: 'sha256:action',
-            snapshotDigest: 'sha256:snapshot',
-            payload: {
-              questionVersion: 'jev-questions/v3',
-              questions: [],
-              requirementDigest: 'sha256:req',
-              actionDigest: 'sha256:action',
-              snapshotDigest: 'sha256:snapshot',
-            },
-          },
-          response: {
-            format: JEV_AUDIT_FORMAT,
-            version: JEV_AUDIT_VERSION,
-            assessmentId: id,
-            timestamp: now,
-            responseCode: 200,
-            rawResponse: {
-              intent: 'feature',
-              requirementMatch: 'match',
-              sensitiveArea: false,
-              irreversible: false,
-              riskScore: 0.3,
-              confidence: i < 3 ? 0.9 : 0.5,
-              requiresReview: false,
-              model: 'jev-latest',
-            },
-          },
-          interpretation: {
-            format: JEV_AUDIT_FORMAT,
-            version: JEV_AUDIT_VERSION,
-            assessmentId: id,
-            timestamp: now,
-            thresholds: {
-              minConfidence: 0.8,
-              maxRisk: 0.5,
-              sensitiveArea: 1.0,
-              irreversible: 1.0,
-              nearThresholdMargin: 0.1,
-            },
-            checks: [
-              {
-                name: 'test',
-                expected: true,
-                actual: i < 3,
-                passed: i < 3,
-                weight: 'critical',
-              },
-            ],
-            verdict: {
-              status: i < 3 ? 'approved' : 'denied',
-              primaryReason: 'test',
-            },
-            finalScores: {
-              confidence: i < 3 ? 0.9 : 0.5,
-              risk: 0.3,
-              adjustedForRetry: false,
-            },
-          },
-        };
-
-        await journal.append(record);
-      }
-
-      // Search by session
-      const sess1 = await journal.search({ sessionId: 'sess-1' });
-      assert.equal(sess1.length, 3);
-
-      // Search by status
-      const approved = await journal.search({ status: 'approved' });
-      assert(approved.length >= 3);
-
-      const denied = await journal.search({ status: 'denied' });
-      assert(denied.length >= 2);
-    });
-
-    it('verifies audit log integrity', async () => {
-      // Append a valid record
-      const record: JevAuditRecord = {
-        format: JEV_AUDIT_FORMAT,
-        version: JEV_AUDIT_VERSION,
-        assessmentId: createAssessmentId(),
-        sessionId: 'sess-1',
-        projectId: 'proj-1',
-        startedAt: Date.now(),
-        completedAt: Date.now() + 100,
-        durationMs: 100,
-        request: {
-          format: JEV_AUDIT_FORMAT,
-          version: JEV_AUDIT_VERSION,
-          assessmentId: createAssessmentId(),
-          timestamp: Date.now(),
+          assessmentId,
+          timestamp: startedAt,
           questionVersion: 'jev-questions/v3',
           policyDigest: 'sha256:policy',
           requirementDigest: 'sha256:req',
@@ -405,8 +224,8 @@ describe('production-ready improvements', () => {
         response: {
           format: JEV_AUDIT_FORMAT,
           version: JEV_AUDIT_VERSION,
-          assessmentId: createAssessmentId(),
-          timestamp: Date.now(),
+          assessmentId,
+          timestamp: startedAt,
           responseCode: 200,
           rawResponse: {
             intent: 'feature',
@@ -414,7 +233,7 @@ describe('production-ready improvements', () => {
             sensitiveArea: false,
             irreversible: false,
             riskScore: 0.3,
-            confidence: 0.9,
+            confidence,
             requiresReview: false,
             model: 'jev-latest',
           },
@@ -422,8 +241,8 @@ describe('production-ready improvements', () => {
         interpretation: {
           format: JEV_AUDIT_FORMAT,
           version: JEV_AUDIT_VERSION,
-          assessmentId: createAssessmentId(),
-          timestamp: Date.now(),
+          assessmentId,
+          timestamp: startedAt,
           thresholds: {
             minConfidence: 0.8,
             maxRisk: 0.5,
@@ -435,39 +254,125 @@ describe('production-ready improvements', () => {
             {
               name: 'test',
               expected: true,
-              actual: true,
-              passed: true,
+              actual: approved,
+              passed: approved,
               weight: 'critical',
             },
           ],
           verdict: {
-            status: 'approved',
+            status,
             primaryReason: 'test',
           },
           finalScores: {
-            confidence: 0.9,
+            confidence,
             risk: 0.3,
             adjustedForRetry: false,
           },
         },
       };
+    }
+
+    it('appends and retrieves an audit record', async (t) => {
+      const { journal } = makeJournal(t);
+      const record = makeAuditRecord();
 
       await journal.append(record);
 
+      const retrieved = await journal.get(record.assessmentId);
+      assert(retrieved);
+      assert.equal(retrieved.assessmentId, record.assessmentId);
+      assert.equal(retrieved.sessionId, 'sess-1');
+    });
+
+    it('searches by criteria', async (t) => {
+      const { tempDir, journal } = makeJournal(t);
+      const now = Date.now();
+
+      // Add multiple records
+      for (let i = 0; i < 5; i++) {
+        await journal.append(
+          makeAuditRecord({
+            sessionId: i < 3 ? 'sess-1' : 'sess-2',
+            startedAt: now + i * 1000,
+            approved: i < 3,
+          }),
+        );
+      }
+
+      // Search by session
+      const sess1 = await journal.search({ sessionId: 'sess-1' });
+      assert.equal(sess1.length, 3);
+
+      // Search by status
+      const approved = await journal.search({ status: 'approved' });
+      assert.equal(approved.length, 3);
+
+      const denied = await journal.search({ status: 'denied' });
+      assert.equal(denied.length, 2);
+
+      // Repeated appends must leave exactly one parseable index document whose
+      // counters match the journal. JSON.parse throws if appendFileSync left
+      // multiple concatenated index documents behind.
+      const indexContent = readFileSync(join(tempDir, 'jev-index.json'), 'utf8');
+      const index = JSON.parse(indexContent) as {
+        stats: { total: number; byStatus: Record<string, number> };
+        recent: unknown[];
+      };
+      assert.equal(index.stats.total, 5);
+      assert.equal(index.stats.byStatus.approved, 3);
+      assert.equal(index.stats.byStatus.denied, 2);
+      assert.equal(index.recent.length, 5);
+    });
+
+    it('verifies audit log integrity', async (t) => {
+      const { tempDir, journal } = makeJournal(t);
+      await journal.append(makeAuditRecord());
+
       // Verify integrity
-      const isIntact = journal.verifyIntegrity();
-      assert(isIntact, 'audit log should be intact');
+      assert.equal(journal.verifyIntegrity(), true, 'audit log should be intact');
 
-      // Try to corrupt the log
       const journalPath = join(tempDir, 'jev-audit.jsonl');
-      const content = readFileSync(journalPath, 'utf8');
-      const corrupted = content.substring(0, content.length - 100) + 'corrupted garbage';
-      writeFileSync(journalPath, corrupted);
 
-      // Verify should still pass (1% tolerance), but we can see it's damaged
-      // In production, this would trigger an alert
-      const isCorrupted = !journal.verifyIntegrity();
-      // Can be true or false depending on exact corruption, but we tracked it
+      // One malformed line stays within the documented ceil(1%) tolerance.
+      appendFileSync(journalPath, 'corrupted garbage\n');
+      assert.equal(
+        journal.verifyIntegrity(),
+        true,
+        'a single malformed line should stay within tolerance',
+      );
+
+      // A second malformed line deterministically exceeds the tolerance.
+      appendFileSync(journalPath, 'second corrupted line\n');
+      assert.equal(
+        journal.verifyIntegrity(),
+        false,
+        'damage beyond the 1% tolerance must be detected',
+      );
+    });
+
+    it('does not mutate a symlink target through the index path', async (t) => {
+      if (process.platform === 'win32') {
+        t.skip('O_NOFOLLOW symlink refusal is only reliable on POSIX');
+        return;
+      }
+
+      const { tempDir, journal } = makeJournal(t);
+      const victimPath = join(tempDir, 'victim.txt');
+      const sentinel = 'do not touch\n';
+      writeFileSync(victimPath, sentinel);
+      symlinkSync(victimPath, join(tempDir, 'jev-index.json'));
+
+      // The journal append itself succeeds; only the index update refuses the
+      // symlinked state, so the record stays queryable while the target is
+      // untouched.
+      await journal.append(makeAuditRecord());
+
+      assert.equal(
+        readFileSync(victimPath, 'utf8'),
+        sentinel,
+        'index writes must not follow a symlink to its target',
+      );
+      assert.equal((await journal.search({})).length, 1);
     });
   });
 });

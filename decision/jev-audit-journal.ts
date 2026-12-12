@@ -6,7 +6,20 @@
  * enabling complete offline analysis and replay.
  */
 
-import { readFileSync, appendFileSync, existsSync, mkdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  appendFileSync,
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -193,16 +206,8 @@ export class JevAuditJournal implements AuditedReviewLog {
 
   private updateIndex(record: JevAuditRecord): void {
     try {
-      let index: Record<string, any> = {};
-
-      if (existsSync(this.indexPath)) {
-        const content = readFileSync(this.indexPath, 'utf8');
-        try {
-          index = JSON.parse(content);
-        } catch {
-          index = {};
-        }
-      }
+      // Descriptor-based load; no existence precheck that a symlink can race.
+      const index = this.loadIndex();
 
       // Update statistics
       if (!index.stats) index.stats = {};
@@ -259,14 +264,63 @@ export class JevAuditJournal implements AuditedReviewLog {
         index.recent = index.recent.slice(0, 1000);
       }
 
-      appendFileSync(
-        this.indexPath,
-        JSON.stringify(index, null, 2) + '\n',
-        'utf8',
-      );
+      this.writeIndex(index);
     } catch (err) {
       // Index update failure is not fatal
       console.error('Failed to update Jev audit index:', err);
+    }
+  }
+
+  /** ENOENT and malformed content mean empty; O_NOFOLLOW refuses a symlink. */
+  private loadIndex(): Record<string, any> {
+    let fd: number;
+    try {
+      fd = openSync(
+        this.indexPath,
+        constants.O_RDONLY |
+          (constants.O_NOFOLLOW ?? 0) |
+          (constants.O_NONBLOCK ?? 0),
+      );
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        return {};
+      }
+      throw err;
+    }
+
+    try {
+      if (!fstatSync(fd).isFile()) {
+        throw new Error('jev_index_not_regular_file');
+      }
+      const content = readFileSync(fd, 'utf8');
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(content);
+      } catch {
+        return {};
+      }
+      return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+        ? (parsed as Record<string, any>)
+        : {};
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  /** Publish one snapshot by renaming a unique same-directory temp file. */
+  private writeIndex(index: Record<string, any>): void {
+    const tempPath = `${this.indexPath}.${randomUUID()}.tmp`;
+    const fd = openSync(tempPath, 'wx', 0o600);
+    try {
+      try {
+        writeFileSync(fd, JSON.stringify(index, null, 2) + '\n', 'utf8');
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tempPath, this.indexPath);
+    } catch (err) {
+      rmSync(tempPath, { force: true });
+      throw err;
     }
   }
 

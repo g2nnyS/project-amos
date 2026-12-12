@@ -13,7 +13,7 @@
  * - Maximum assurance for 10+ years
  */
 
-import { createSign, createVerify, generateKeyPairSync } from 'node:crypto';
+import { createSign, createVerify, generateKeyPairSync, randomBytes } from 'node:crypto';
 
 export const SIGNED_ACTIVATION_FORMAT = 'amos-signed-activation' as const;
 export const SIGNED_ACTIVATION_VERSION = 1 as const;
@@ -237,6 +237,5 @@ export function verifyAndExtractSnapshot(
  * Generate a nonce for anti-replay.
  */
 export function generateNonce(): string {
-  const crypto = require('crypto');
-  return crypto.randomBytes(16).toString('hex');
+  return randomBytes(16).toString('hex');
 }
