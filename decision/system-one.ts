@@ -174,6 +174,7 @@ async function postSystemOne(input: PostInput): Promise<SystemOneResult> {
   try {
     let response: Response;
     try {
+      // Do not follow redirects away from the validated endpoint.
       response = await input.fetchImpl(input.endpoint, {
         method: 'POST',
         headers: {
@@ -183,6 +184,7 @@ async function postSystemOne(input: PostInput): Promise<SystemOneResult> {
         },
         body: input.body,
         signal: controller.signal,
+        redirect: 'error',
       });
     } catch (error) {
       if (timedOut) {

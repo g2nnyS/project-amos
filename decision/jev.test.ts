@@ -187,6 +187,7 @@ test('sends the fixed versioned questions, model, action, and caller context', a
 
   assert.equal(capturedInput, 'https://api.typesafe.ai/v1/systemone');
   assert.equal(capturedInit?.method, 'POST');
+  assert.equal(capturedInit?.redirect, 'error');
 
   const headers = new Headers(capturedInit?.headers);
   assert.equal(headers.get('authorization'), `Bearer ${API_KEY}`);
