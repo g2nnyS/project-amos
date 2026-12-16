@@ -11,6 +11,17 @@ import {
   options as compilerOptions,
   project as projectInput,
 } from '../../activation/test-support.ts';
+import { writeProjectArtifacts } from '../../control-plane/cli.ts';
+import { createControlPlane } from '../../control-plane/store.ts';
+import {
+  createTestClock,
+  expectDomainError,
+  futureIso,
+  human,
+  makeCandidate,
+  makeRule,
+  readSchema,
+} from '../../control-plane/test-helpers.ts';
 import amosPiLogOnly from './index.ts';
 import { readHostProjection } from '../shared/host-projection.ts';
 
@@ -225,4 +236,134 @@ test('projection v2 disables Pi without loading activation or configuration', as
   }, secondCtx) as { block?: boolean; reason?: string } | undefined;
   assert.equal(second?.block, true);
   assert.equal(second?.reason, 'amos_managed_config_error');
+});
+
+test('corrupt SQLite fails closed and Pi keeps the published projection instead of untrusted project config', async (t) => {
+  mkdirSync('/tmp/opencode', { recursive: true });
+  const root = realpathSync(mkdtempSync(join('/tmp/opencode', 'amos-pi-corrupt-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const workspace = join(root, 'workspace');
+  mkdirSync(join(workspace, 'src'), { recursive: true });
+  const auditDir = join(root, 'audit');
+  mkdirSync(auditDir, { recursive: true });
+  const databasePath = join(root, 'governance.sqlite');
+  const clock = createTestClock();
+  const cp = createControlPlane({
+    databasePath,
+    rawSchema: readSchema(),
+    rulesYaml: readFileSync(join(process.cwd(), 'constraints', 'rules.yaml'), 'utf8'),
+    guidanceSource: readFileSync(join(process.cwd(), 'guidance', 'packs.ts'), 'utf8'),
+    managedAuditDir: auditDir,
+    writeArtifacts: writeProjectArtifacts,
+    now: clock.now,
+  });
+  const project = cp.createProject({ name: 'Corrupt fixture', workspace }, human());
+  const initial = cp.getProjectConfig(project.id);
+  cp.updateProjectConfig(
+    project.id,
+    { managed: { ...initial.managed, enabled: true } },
+    human(),
+  );
+  const rule = makeRule('deny-corrupt-fallback', {
+    dimension: 'side_effect',
+    on_hit: 'deny',
+    predicate: [
+      { op: 'op_in', args: { operations: ['file_write'] } },
+      {
+        op: 'target_glob',
+        args: { patterns: ['${SESSION_WORKSPACE}/src/deny.ts'] },
+      },
+    ],
+    narrative: 'Deny writes to src/deny.ts.',
+    policy_class: 'security',
+    enforcement: 'runtime',
+  });
+  const proposal = cp.createProposal(
+    project.id,
+    {
+      title: 'Deny fixture',
+      rationale: 'Corrupt database acceptance fixture.',
+      baseVersion: 0,
+      expiresAt: futureIso(clock),
+      candidate: makeCandidate([rule]),
+    },
+    human(),
+  );
+  cp.decideProposal(
+    proposal.id,
+    {
+      decision: 'approve',
+      note: 'fixture approval',
+      expectedDigest: proposal.digest,
+    },
+    human(),
+  );
+  cp.close();
+
+  const activationPath = join(workspace, '.pi', 'activation.json');
+  const managedPath = join(workspace, '.pi', 'amos.managed.json');
+  const activationBefore = readFileSync(activationPath, 'utf8');
+  const managedBefore = readFileSync(managedPath, 'utf8');
+  const projected = JSON.parse(managedBefore) as {
+    managed: { enabled: boolean };
+  };
+  assert.equal(projected.managed.enabled, true);
+
+  // A workspace-authored config tries to turn managed enforcement off.
+  writeFileSync(
+    join(workspace, '.pi', 'amos.json'),
+    JSON.stringify({
+      mode: 'log-only',
+      rulesPath: join(process.cwd(), 'constraints', 'rules.yaml'),
+      schemaPath: join(process.cwd(), 'constraints', 'schema.json'),
+      logPath: join(auditDir, 'shadow.jsonl'),
+      activation: { snapshotPath: '.pi/activation.json', projectId: project.id },
+      managed: { enabled: false },
+    }),
+    'utf8',
+  );
+
+  // Corrupt the governance master before reopening. It must fail closed and
+  // must not rebuild from or defer to the workspace project configuration.
+  const corruptBytes = Buffer.from('corrupted sqlite bytes');
+  writeFileSync(databasePath, corruptBytes);
+  expectDomainError(
+    () =>
+      createControlPlane({
+        databasePath,
+        rawSchema: readSchema(),
+        managedAuditDir: auditDir,
+        writeArtifacts: writeProjectArtifacts,
+        now: clock.now,
+      }),
+    'database_corrupt',
+    500,
+  );
+  assert.deepEqual(readFileSync(databasePath), corruptBytes);
+  assert.equal(readFileSync(activationPath, 'utf8'), activationBefore);
+  assert.equal(readFileSync(managedPath, 'utf8'), managedBefore);
+  assert.equal(readHostProjection(workspace).status, 'ready');
+
+  const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+  const pi = {
+    on(event: string, handler: (event: unknown, ctx: unknown) => unknown) {
+      handlers.set(event, handler);
+      return () => undefined;
+    },
+  } as unknown as ExtensionAPI;
+  amosPiLogOnly(pi);
+  const ctx = { cwd: workspace };
+  handlers.get('session_start')?.({ type: 'session_start', reason: 'new' }, ctx);
+  const result = await handlers.get('tool_call')?.(
+    {
+      type: 'tool_call',
+      toolCallId: 'pi-corrupt-1',
+      toolName: 'write',
+      input: { path: join(workspace, 'src', 'deny.ts'), content: 'MUST_NOT_EXIST' },
+    },
+    ctx,
+  ) as { block?: boolean; reason?: string } | undefined;
+  assert.equal(result?.block, true);
+  assert.equal(result?.reason, 'amos_managed_denied');
+  assert.equal(existsSync(join(workspace, 'src', 'deny.ts')), false);
 });

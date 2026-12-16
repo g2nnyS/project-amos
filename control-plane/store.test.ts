@@ -538,6 +538,55 @@ test('domain roles are enforced in the service, not just at the HTTP edge', (t) 
   expectDomainError(() => cp.listAudit({ limit: 0 }), 'invalid_request', 400);
 });
 
+test('rule owner metadata never grants publish authority or changes versions on denial', (t) => {
+  const { cp, clock } = createServiceFixture(t);
+  const project = createProject(cp);
+  const initial = createSimpleProposal(cp, project.id, clock, {
+    candidate: makeCandidate([makeRule('owned-rule', { owner: 'human' })]),
+  });
+  approve(cp, initial);
+  assert.equal(cp.getVersion(project.id, 1).candidate.rules[0]?.owner, 'human');
+
+  const ownerChange = createSimpleProposal(cp, project.id, clock, {
+    baseVersion: 1,
+    actor: agent('agent-owner'),
+    candidate: makeCandidate([makeRule('owned-rule', { owner: 'agent' })]),
+  });
+  expectDomainError(
+    () => approve(cp, ownerChange, agent('agent-owner')),
+    'forbidden',
+    403,
+  );
+  expectDomainError(
+    () => reject(cp, ownerChange, agent('agent-owner')),
+    'forbidden',
+    403,
+  );
+  assert.equal(cp.getProposal(ownerChange.id).status, 'pending');
+  assert.equal(cp.getProject(project.id).currentVersion, 1);
+  assert.equal(cp.listVersions(project.id).length, 1);
+  assert.equal(cp.getVersion(project.id, 1).candidate.rules[0]?.owner, 'human');
+
+  const published = approve(cp, ownerChange, human());
+  assert.equal(published.publishedVersion, 2);
+  assert.equal(cp.getVersion(project.id, 2).approvedBy.role, 'human');
+  assert.equal(cp.getVersion(project.id, 2).candidate.rules[0]?.owner, 'agent');
+
+  const followUp = createSimpleProposal(cp, project.id, clock, {
+    baseVersion: 2,
+    actor: agent('agent-owner'),
+    candidate: makeCandidate([makeRule('owned-rule', { owner: 'agent' })]),
+  });
+  expectDomainError(
+    () => approve(cp, followUp, agent('agent-owner')),
+    'forbidden',
+    403,
+  );
+  assert.equal(cp.getProposal(followUp.id).status, 'pending');
+  assert.equal(cp.getProject(project.id).currentVersion, 2);
+  assert.equal(cp.listVersions(project.id).length, 2);
+});
+
 test('digest mismatch cannot publish and snapshots bind version and alignment', (t) => {
   const { cp, clock } = createServiceFixture(t);
   const project = createProject(cp);
