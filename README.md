@@ -118,6 +118,8 @@ The browser console is the primary supported path. Desktop bundles are currently
 
 ## Integrate into your own harness
 
+Amos is a **Runtime Authorization & Governance Layer** with three delivery surfaces: the zero-code host adapters (Pi / OpenCode, used above), a host-agnostic **Core SDK** for runtimes you own, and the optional control plane. See [Delivery Layers & Core SDK boundary](docs/delivery-layers.md).
+
 To wire Amos gating, Jev review, and dynamic guidance into a custom agent harness, follow the five-step contract used by the built-in Pi and OpenCode adapters:
 
 1. Read `.pi/amos.managed.json` and `.pi/activation.json` from the workspace, failing closed on invalid files.
@@ -150,7 +152,7 @@ See the full API, file formats, and exported symbols in [Harness Integration Gui
 
 - **Using Amos & authoring rules**: [Local Governance](docs/local-governance.md) · [Console README](web/README.md) · [Harness Discovery](docs/harness-discovery-usage.md) · [`amos-skill`](https://github.com/g2nnyS/amos-skill)
 - **Adapters & custom integration**: [Harness Integration Guide](docs/harness-integration.md) · [Configuration & Managed Startup](docs/configuration-one-shot.md) · [Pi Adapter Guide](docs/pi-adapter.md) · [OpenCode V2 Seam Notes](spike/README.md) · [Workflow Gate](docs/workflow-gate.md) · [Jev Integration](docs/jev-integration.md)
-- **Status and safety**: [Security Model](docs/security-model.md) · [Runtime Status](docs/go-no-go.md) · [Decisions](docs/decisions.md)
+- **Status and safety**: [Security Model](docs/security-model.md) · [Runtime Status](docs/go-no-go.md) · [Decisions](docs/decisions.md) · [Delivery Layers & Core SDK](docs/delivery-layers.md)
 - **Architecture and decisions**: [Product Scope](docs/product-design.md) · [Project Activation](docs/project-activation.md) · [Documentation Index](docs/README.md)
 - **Contributing**: [CONTRIBUTING.md](CONTRIBUTING.md)
 

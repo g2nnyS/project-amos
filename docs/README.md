@@ -7,6 +7,7 @@ here is not a current specification.
 | Document | Status | Purpose |
 | --- | --- | --- |
 | [decisions.md](decisions.md) | current | Implemented semantics, boundaries, and open NO-GO state. |
+| [delivery-layers.md](delivery-layers.md) | current | Delivery surfaces (Core SDK / zero-code adapters / control plane) and the enforced module boundary. |
 | [go-no-go.md](go-no-go.md) | current | Current runtime stage and what must not be claimed. |
 | [security-model.md](security-model.md) | current | Threat model, guarantees, and explicit non-guarantees. |
 | [workflow-gate.md](workflow-gate.md) | current | Engineering shell gate, requirement assessment, and advisory injection. |

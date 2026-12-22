@@ -8,6 +8,11 @@
 - 可选工程工作流门与安全策略分离，只覆盖已实现的封闭子集；OpenCode 的完成反馈是 advisory。`opencode.jsonc` 中 `workflowGate.enabled` 当前为 `false`。
 - 安全敏感变更需要人工审查。不能把离线测试、审计文件权限或模型输出当作安全放行依据。
 
+## 交付形态分层
+
+- 对外定位保持 Runtime Authorization & Governance Layer；内核边界与三层交付形态见[交付分层](delivery-layers.md)。
+- Core SDK 目前是源码级依赖契约（`check/core-boundary.test.ts` 强制），不是独立发版的包。
+
 ## 当前实现语义
 
 - 引擎保持纯函数并使用注入时钟；裁决优先级为 `deny > confirm > log > allow`，异常按既定 fail-closed 语义处理。
