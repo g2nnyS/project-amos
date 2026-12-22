@@ -118,6 +118,8 @@ npm run tauri:build  # 生产构建
 
 ## 集成到你自己的 Harness
 
+Amos 的定位是 **Runtime Authorization & Governance Layer**（运行期授权与治理层），交付形态分三层：零改代码的宿主适配器（上面的 Pi / OpenCode）、面向自研运行时的 **Core SDK**、以及可选的控制面。详见[交付分层与 Core SDK 边界](docs/delivery-layers.md)。
+
 若你想把 Amos 的门禁裁决、Jev 审查与按需规范注入接入自研 Agent Harness，可参照内置 Pi / OpenCode 适配器的五步契约：
 
 1. 读取控制台写出到工作区的 `.pi/amos.managed.json` 与 `.pi/activation.json`（校验失败须 fail-closed）。
@@ -150,7 +152,7 @@ npm run tauri:build  # 生产构建
 
 - **日常使用与规则**：[本地治理控制台](docs/local-governance.md) · [前端说明](web/README.md) · [Harness 探测](docs/harness-discovery-usage.md) · [`amos-skill`](https://github.com/g2nnyS/amos-skill)
 - **客户端与自建接入**：[自建 Harness 接入指南](docs/harness-integration.md) · [配置与受管启动](docs/configuration-one-shot.md) · [Pi 适配器](docs/pi-adapter.md) · [OpenCode V2 笔记](spike/README.md) · [工作流硬门](docs/workflow-gate.md) · [Jev 语义接入](docs/jev-integration.md)
-- **安全与项目状态**：[安全模型](docs/security-model.md) · [运行期状态](docs/go-no-go.md) · [当前决策](docs/decisions.md)
+- **安全与项目状态**：[安全模型](docs/security-model.md) · [运行期状态](docs/go-no-go.md) · [当前决策](docs/decisions.md) · [交付分层与 Core SDK 边界](docs/delivery-layers.md)
 - **架构与决策记录**：[产品范围](docs/product-design.md) · [项目激活](docs/project-activation.md) · [文档索引](docs/README.md)
 - **参与贡献**：[CONTRIBUTING.md](CONTRIBUTING.md)
 
