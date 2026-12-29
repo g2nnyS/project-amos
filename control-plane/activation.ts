@@ -20,6 +20,68 @@ import type {
   RuleRef,
   VersionedRule,
 } from '../activation/types.ts';
+export interface GlobalFallbackActivationTemplate {
+  readonly compiler: ActivationCompilerOptions;
+  readonly project: Omit<ProjectActivationInput, 'projectId' | 'workspace'>;
+}
+
+/**
+ * Build the workspace-independent half of a fallback activation. The adapter
+ * supplies its own project identity and workspace and compiles the same pure
+ * activation compiler that publication uses.
+ *
+ * Without a published global layer only the fixed mandatory baseline is
+ * selected. That keeps unregistered workspaces on a safe baseline instead of
+ * inventing a project rule selection or falling back to an old YAML file.
+ */
+export function createGlobalFallbackActivationTemplate(
+  catalog: ActivationCatalog,
+  globalLayer: { readonly version: number; readonly candidate: Candidate } | null,
+): GlobalFallbackActivationTemplate {
+  const candidate: Candidate = globalLayer?.candidate ?? {
+    rules: [],
+    activation: { includedRuleIds: [], excludedRuleIds: [] },
+  };
+  const projectRules = projectOnlyRules(catalog, candidate.rules);
+  const combinedRules = [...catalog.rules, ...projectRules.map((entry) => entry.entry)];
+  const version = globalLayer?.version ?? 0;
+  const compiler: ActivationCompilerOptions = {
+    rawSchema: catalog.rawSchema,
+    catalogVersion: `${catalog.catalogVersion}+global-fallback-v${version}`,
+    rules: Object.freeze(combinedRules),
+    mandatoryRuleRefs: catalog.mandatoryRuleRefs,
+  };
+  const combined = new Map<string, number>();
+  for (const entry of [...catalog.rules, ...projectRules.map((item) => item.entry)]) {
+    combined.set(entry.id, entry.version);
+  }
+  const selectedIds =
+    candidate.activation.includedRuleIds === null
+      ? [...combined.keys()]
+      : candidate.activation.includedRuleIds;
+  const selectedRuleRefs: RuleRef[] = [];
+  const seen = new Set<string>();
+  for (const id of [...selectedIds, ...catalog.mandatoryRuleRefs.map((ref) => ref.id)]) {
+    if (seen.has(id)) continue;
+    const ruleVersion = combined.get(id);
+    if (ruleVersion === undefined) throw new DomainError('candidate_invalid');
+    seen.add(id);
+    selectedRuleRefs.push({ id, version: ruleVersion });
+  }
+  const injection = candidate.injection;
+  return {
+    compiler,
+    project: {
+      projectConfigVersion: `policy-global-v${version}`,
+      baseVersion: `base-global-v${Math.max(0, version - 1)}`,
+      epoch: Math.max(1, version),
+      selectedRuleRefs,
+      excludedRuleIds: [...candidate.activation.excludedRuleIds],
+      advisoryBaselineRuleIds: injection?.baselineRuleIds ?? [],
+      routes: injection?.routes ?? [],
+    },
+  };
+}
 import { migrateLegacyCatalog } from '../catalog/migration.ts';
 import { MANDATORY_LEGACY_RULE_REFS } from '../catalog/migration-map.ts';
 import { GUIDANCE_PACKS } from '../guidance/packs.ts';
@@ -196,7 +258,9 @@ export function compileProjectActivation(
     workspace: input.workspace,
     projectConfigVersion: `policy-v${input.version}${globalSuffix}`,
     baseVersion: `base-v${input.baseVersion}${globalSuffix}`,
-    epoch: input.version,
+    // Version 0 marks a workspace with no local publication. Its inherited
+    // activation still needs a positive epoch to be loadable by the host.
+    epoch: Math.max(1, input.version),
     selectedRuleRefs,
     excludedRuleIds: [...input.candidate.activation.excludedRuleIds],
     advisoryBaselineRuleIds: injection?.baselineRuleIds ?? [],
@@ -247,7 +311,8 @@ function freezeCatalog(input: {
     rawSchema: input.rawSchema,
     rules: Object.freeze([...input.rules]),
     mandatoryRuleRefs: Object.freeze(input.mandatoryRuleRefs.map((ref) => Object.freeze({ ...ref }))),
-    globalRuleIds: new Set(globalRules.keys()),
+    // Composition must also carry activated, narrative-only guidance seeds.
+    globalRuleIds: new Set(input.rules.map((entry) => entry.id)),
     mandatoryIds,
     globalRules,
   };

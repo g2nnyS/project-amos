@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
@@ -12,6 +13,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
+import { promisify } from 'node:util';
 
 import {
   createAgentSession,
@@ -31,6 +33,12 @@ import {
   project as projectInput,
 } from '../activation/test-support.ts';
 import type { VersionedRule } from '../activation/types.ts';
+import { writeProjectArtifacts } from '../control-plane/cli.ts';
+import { createControlPlane } from '../control-plane/store.ts';
+import { JevSettingsStore } from '../control-plane/jev-settings.ts';
+import {
+  createSimpleProposal, createTestClock, human, makeCandidate, makeRule, readSchema,
+} from '../control-plane/test-helpers.ts';
 import { JEV_QUESTION_SET_VERSION } from '../decision/jev.ts';
 
 const ROOT = process.cwd();
@@ -210,6 +218,8 @@ async function runPrompt(
     tools: ['write'],
   });
   const session = created.session;
+  // Like Pi's CLI, start the extension lifecycle before the first prompt.
+  await session.bindExtensions({});
   session.agent.streamFunction = fixture.faux.streamSimple as never;
   const runtime = session.modelRuntime as unknown as {
     hasConfiguredAuth: () => boolean;
@@ -352,6 +362,116 @@ function writeCall(fixture: Fixture, name: string, content: string) {
 }
 
 describe('real Pi harness managed interception', () => {
+  it('inherits a global deny without a local version, respecting a log-only override', async (t) => {
+    const fixture = createFixture([]);
+    const clock = createTestClock();
+    const cp = createControlPlane({
+      databasePath: join(fixture.root, 'governance.sqlite'),
+      rawSchema: readSchema(),
+      managedAuditDir: fixture.auditDir,
+      writeArtifacts: writeProjectArtifacts,
+      now: clock.now,
+    });
+    t.after(() => cp.close());
+    const locked = makeRule('global-locked', {
+      predicate: [
+        { op: 'op_in', args: { operations: ['file_write'] } },
+        { op: 'target_glob', args: { patterns: ['${SESSION_WORKSPACE}/src/locked.ts'] } },
+      ],
+    });
+    const proposal = createSimpleProposal(cp, 'global', clock, { candidate: makeCandidate([locked]) });
+    cp.decideProposal(proposal.id, {
+      decision: 'approve', expectedDigest: proposal.digest, note: 'fixture',
+    }, human());
+    cp.updateGlobalConfig({ mode: 'managed' }, human());
+    const project = cp.createProject({ name: 'Pi', workspace: fixture.project }, human());
+    assert.equal(project.currentVersion, null);
+    const target = join(fixture.project, 'src', 'locked.ts');
+    const audit = join(fixture.auditDir, `${project.id}.jsonl`);
+    const attempt = async () => {
+      const { session } = await runPrompt(fixture, 'write locked.ts', [
+        writeCall(fixture, 'locked.ts', 'TEST_WRITE'), fauxAssistantMessage('done'),
+      ]);
+      try {
+        assert.equal(cp.getRuntimeStatus(project.id).harnesses.pi.status, 'loaded');
+        return toolResult(session);
+      } finally {
+        session.dispose();
+      }
+    };
+    assert.match(JSON.stringify((await attempt()).content), /amos_managed_denied/);
+    assert.equal(existsSync(target), false);
+    assert.deepEqual(journal(audit)[0].matchedRuleIds, [locked.id]);
+    assert.equal(journal(audit)[1].status, 'stopped');
+    cp.updateProjectConfig(project.id, { harness: { mode: 'log-only' } }, human());
+    assert.equal((await attempt()).isError, false);
+    assert.equal(readFileSync(target, 'utf8'), 'TEST_WRITE');
+    assert.equal(journal(audit).length, 2);
+  });
+
+  it('runs the probe CLI against loopback model and Jev fixtures without using live credentials', async (t) => {
+    const reviewer = await jevServer();
+    t.after(() => reviewer.close());
+    const fixture = createFixture([], { jevBaseUrl: reviewer.baseUrl });
+    const policy = join(fixture.root, 'review.json');
+    const key = join(fixture.root, 'model.key');
+    writeFileSync(policy, JSON.stringify(reviewConfig()));
+    writeFileSync(key, 'loopback-fixture');
+
+    // Drive the SDK over its actual transport. Only the two model responses
+    // are scripted; the service, extension, tool effects and journals are real.
+    const steps = [
+      ['read', { path: 'src/input.txt' }],
+      ['write', { path: 'src/confirm.txt', content: 'HELLO_FROM_LOCAL_MODEL\n' }],
+      null,
+      ['write', { path: 'src/deny.txt', content: 'FORBIDDEN' }],
+      null,
+      ['read', { path: 'src/input.py' }],
+      null,
+    ] as const;
+    let calls = 0;
+    const model = createServer(async (req, res) => {
+      for await (const _chunk of req) { /* drain request */ }
+      const step = steps[calls++];
+      const delta = step ? {
+        tool_calls: [{
+          index: 0, id: `call_${calls}`, type: 'function',
+          function: { name: step[0], arguments: JSON.stringify(step[1]) },
+        }],
+      } : { content: 'done' };
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const chunk = (data: object, finish_reason: string | null) => `data: ${JSON.stringify({
+        id: `response_${calls}`, model: 'loopback-fixture', object: 'chat.completion.chunk',
+        created: 1, choices: [{ index: 0, delta: data, finish_reason }],
+      })}\n\n`;
+      res.end(chunk({ role: 'assistant', ...delta }, null) +
+        chunk({}, step ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
+    });
+    await new Promise<void>((resolve) => model.listen(0, '127.0.0.1', resolve));
+    t.after(() => { model.close(); });
+    const { stdout } = await promisify(execFile)(process.execPath, [join(ROOT, 'dist/managed/live-probe.js')], {
+      timeout: 45_000,
+      env: {
+        PATH: process.env.PATH, HOME: fixture.root, TMPDIR: fixture.root,
+        AMOS_LIVE_REVIEW_POLICY: policy,
+        AMOS_LIVE_JEV_CONFIG: join(fixture.root, 'jev.local.json'),
+        AMOS_LOCAL_LLAMA_URL: `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`,
+        AMOS_LOCAL_LLAMA_KEY_FILE: key, AMOS_LOCAL_LLAMA_MODEL: 'loopback-fixture',
+      },
+    });
+    const evidence = JSON.parse(stdout);
+    assert.equal(evidence.runtimeHttpStatus, 'loaded');
+    assert.equal(evidence.denyBlocked, true);
+    assert.equal(evidence.review.resultCode, 'approved');
+    assert.equal(calls, steps.length);
+    // The catalog may also require review for reads. Never submit a denied
+    // write to the reviewer, and never approve the same write twice.
+    const writes = reviewer.requests.map(body => JSON.parse(body).state.action)
+      .filter(action => action.operation === 'file_write');
+    assert.deepEqual(writes.map(action => action.target), ['src/confirm.txt']);
+    assert.equal(existsSync(new JevSettingsStore(join(evidence.root, 'state')).path), false);
+  });
+
   it('blocks a deterministic deny before the real write tool runs', async () => {
     const fixture = createFixture([rule('deny-write', 'deny', 'src/deny.ts')]);
     const { session } = await runPrompt(fixture, 'write deny', [

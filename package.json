@@ -37,14 +37,14 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "^1.4.0",
+    "@earendil-works/pi-coding-agent": "^1.12.0",
     "@tauri-apps/cli": "^2.12.4",
     "@types/node": "^26.6.5",
     "@types/picomatch": "^4.0.3",
     "typescript": "^7.0.2"
   },
   "overrides": {
-    "undici": "8.12.3",
+    "undici@>=8.0.0 <8.12.4": "8.12.4",
     "cross-spawn@>=7.0.0 <7.1.2": "7.1.2",
     "minimatch@>=7.0.0 <11.0.12": "11.0.12"
   }

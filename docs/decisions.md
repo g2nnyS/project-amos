@@ -17,7 +17,7 @@
 
 - 引擎保持纯函数并使用注入时钟；裁决优先级为 `deny > confirm > log > allow`，异常按既定 fail-closed 语义处理。
 - 现有七种谓词操作符保持不变。只有 `predicate`、`on_hit` 与 `ttl` 参与规则裁决；其他字段是经校验的元数据。
-- `constraints/rules.yaml` + `guidance/packs.ts` 是全局 catalog 的仓库输入；项目发布版本是受管入口的运行期权威。旧观察模式仍可读旧文件，但不是 managed 的静默 fallback。
+- `constraints/rules.yaml` + `guidance/packs.ts` 是全局 catalog 的仓库输入。受管入口使用绑定工作区的激活快照。全局规则发布后，项目默认继承全部已启用规则，即使尚无项目版本或补充规则为空；项目只能增加限制，不能排除、改写或降低全局裁决。旧观察模式仍可读旧文件，但不是 managed 的静默 fallback。
 - P1 catalog v2 由控制面在发布时编译；Pi managed 入口消费同一 activation snapshot，执行与注入同源。默认适配器仍 log-only，未启用 managed 时不改变运行行为。
 - Jev 是可选语义传感器，输出类型化事实，只能收紧确定性结果，不能授权执行。requirement 文本仅在 harness 捕获的 frame 显式允许时出境；caller-supplied `context` 不会自动脱敏。
 - Jev retry context 只计入同一 gate、同一 `{tool, operation, target}`、同一 requirement 版本和摘要下已授权且实际失败的 `confirm` 调用；投影只含 `priorFailures`、`lastFailureCode`、`elapsedTimeMs`，不含原始错误、工具输出、命令或文件内容。拒绝、超时和未知目标不累积失败；不做跨目标/跨 Agent 关联，也不解析不可信错误文本来推断原因。
@@ -57,5 +57,8 @@ log-only recorder 的 `defaultVerdict: deny`。Harness MVP 可在声明范围内
 
 ## 配置
 
-控制台通过 SQLite 管理发布版本；Pi managed 运行期读取发布产物 `.pi/activation.json`。旧文件配置仅用于观察模式/兼容，不是 managed 的回退。
+控制台通过 SQLite 管理发布版本；Pi managed 运行期读取发布产物 `.pi/activation.json`。运行模式和规则继承分开：项目默认跟随全局模式（包括显式开启的 managed），也可单独覆盖为仅记录或停用；覆盖不会删除继承的规则。旧文件配置仅用于观察模式/兼容，不是 managed 的回退。
+控制面同时生成工作区无关的 `global-fallback.json`（`amos-global-fallback` v1，位于数据目录），供未在控制台注册、
+没有本地 `.pi/amos.managed.json` 的工作区在适配器侧按自身工作区编译激活快照并继承全局 Harness
+设置和全局发布层。本地产物始终优先；注册项目的显式覆盖不回写全局，也不影响其他未注册工作区。
 安全适配器和工程工作流门的实现状态见[运行期状态](go-no-go.md)、[安全模型](security-model.md)及[工作流门](workflow-gate.md)。

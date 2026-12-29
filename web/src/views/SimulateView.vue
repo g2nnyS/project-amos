@@ -19,7 +19,7 @@ const version = ref('')
 const loading = ref(false)
 const error = ref('')
 const result = ref<PolicyDecision | null>(null)
-const provenance = ref<{ projectId: string; projectName: string; version: number; digest: string | null } | null>(null)
+const provenance = ref<{ projectId: string; projectName: string; version: number | null; globalVersion: number | null; digest: string | null } | null>(null)
 let generation = 0
 
 function invalidateResult() {
@@ -36,7 +36,7 @@ function applyPreset(action: SimulationAction) {
   target.value = action.target
 }
 
-watch([tool, operation, target, version, () => governance.policy?.version], invalidateResult, { flush: 'sync' })
+watch([tool, operation, target, version, () => governance.policy?.version, () => governance.runtime?.published?.activationDigest], invalidateResult, { flush: 'sync' })
 watch(() => governance.activeProjectId, () => {
   invalidateResult()
   version.value = ''
@@ -44,11 +44,12 @@ watch(() => governance.activeProjectId, () => {
 
 async function simulate() {
   const id = governance.activeProjectId
-  if (!id || !governance.policy) return
-  const selectedVersion = version.value ? Number(version.value) : governance.policy.version
-  if (!Number.isSafeInteger(selectedVersion) || selectedVersion < 1) { error.value = t('simulate.invalidVersion'); return }
-  const published = governance.policy.version === selectedVersion ? governance.policy : governance.versions.find(item => item.version === selectedVersion && item.projectId === id)
-  const context = { projectId: id, projectName: governance.activeProject?.name ?? id, version: selectedVersion, digest: published?.snapshot.digest ?? null }
+  if (!id || !governance.hasEffectivePolicy) return
+  const selectedVersion = version.value ? Number(version.value) : governance.policy?.version ?? null
+  if (selectedVersion !== null && (!Number.isSafeInteger(selectedVersion) || selectedVersion < 1)) { error.value = t('simulate.invalidVersion'); return }
+  const published = governance.policy?.version === selectedVersion ? governance.policy : governance.versions.find(item => item.version === selectedVersion && item.projectId === id)
+  const digest = selectedVersion === null ? governance.runtime?.published?.activationDigest : published?.snapshot.digest
+  const context = { projectId: id, projectName: governance.activeProject?.name ?? id, version: selectedVersion, globalVersion: governance.inheritedGlobalVersion, digest: digest ?? null }
   const request = ++generation
   loading.value = true
   error.value = ''
@@ -57,7 +58,7 @@ async function simulate() {
   try {
     const response = await api.simulate(id, {
       action: { tool: tool.value, operation: operation.value, target: target.value },
-      version: selectedVersion
+      ...(selectedVersion === null ? {} : { version: selectedVersion })
     })
     if (generation === request) { result.value = response; provenance.value = context }
   } catch (e) {
@@ -75,7 +76,7 @@ async function simulate() {
     <div v-if="governance.loading" class="panel p-5 text-sm" role="status">{{ t('simulate.loading') }}</div>
     <div v-else-if="governance.error" class="panel p-5 text-sm text-destructive" role="alert">{{ governance.error }} <button class="ml-2 underline" @click="governance.activeProjectId ? governance.refreshProject() : governance.initialize()">{{ t('common.retry') }}</button></div>
     <EmptyState v-else-if="!governance.activeProject" :title="t('common.selectProject')" :description="t('simulate.emptyProject')" />
-    <EmptyState v-else-if="!governance.policy" :title="t('simulate.noPolicyTitle')" :description="t('simulate.noPolicyDescription')" />
+    <EmptyState v-else-if="!governance.hasEffectivePolicy" :title="t('simulate.noPolicyTitle')" :description="t('simulate.noPolicyDescription')" />
 
     <div v-else class="grid gap-4 lg:grid-cols-2">
       <section class="panel">
@@ -110,9 +111,9 @@ async function simulate() {
         <div class="panel-header"><div><h2 class="panel-title">{{ t('simulate.resultTitle') }}</h2></div></div>
         <div v-if="result" class="space-y-3 p-4 text-sm">
           <div v-if="provenance" class="rounded-md border border-border bg-surface p-3 text-xs leading-relaxed">
-            <p class="font-medium">{{ t('simulate.provenance', { version: provenance.version }) }}</p>
+            <p class="font-medium">{{ provenance.version === null ? t('simulate.inherited') : t('simulate.provenance', { version: provenance.version }) }}{{ provenance.globalVersion === null ? '' : t('simulate.globalVersion', { version: provenance.globalVersion }) }}</p>
             <p class="mt-1 break-all text-muted-foreground">{{ t('simulate.project', { name: provenance.projectName, id: provenance.projectId }) }}</p>
-            <p class="mt-1 break-all font-mono text-muted-foreground">{{ t('simulate.digest', { digest: provenance.digest ?? t('common.unavailable') }) }}</p>
+            <p class="mt-1 break-all font-mono text-muted-foreground">{{ t(provenance.version === null ? 'simulate.activationDigest' : 'simulate.digest', { digest: provenance.digest ?? t('common.unavailable') }) }}</p>
           </div>
           <div class="flex items-center gap-2">
             <span class="text-[11px] text-muted-foreground">{{ t('simulate.verdict') }}</span>

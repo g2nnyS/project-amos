@@ -24,6 +24,10 @@ export const useGovernanceStore = defineStore('governance', () => {
   const loading = ref(false), error = ref<string | null>(null)
   const activeProject = computed(() => projects.value.find(p => p.id === activeProjectId.value) ?? null)
   const currentVersion = computed(() => policy.value?.version ?? activeProject.value?.currentVersion ?? null)
+  // A project can have an effective baseline without any local publication.
+  // Keep its editable candidate and version history strictly local.
+  const inheritedGlobalVersion = computed(() => activeProject.value?.kind === 'project' ? runtime.value?.published?.globalVersion ?? null : null)
+  const hasEffectivePolicy = computed(() => policy.value !== null || inheritedGlobalVersion.value !== null)
   let epoch = 0
   let preferredProjectId = readStoredJson(KEY, (value): value is string => typeof value === 'string' && value.length > 0)
   function resetProject() { policy.value = null; proposals.value = []; versions.value = []; runtime.value = null; config.value = null; tightenings.value = null; probes.value = []; rollouts.value = [] }
@@ -87,9 +91,10 @@ export const useGovernanceStore = defineStore('governance', () => {
     return project
   }
   async function refreshRuntime() {
-    const id = activeProjectId.value
+    const id = activeProjectId.value, current = epoch
     if (!id || isGlobalProject(activeProject.value)) { runtime.value = null; return }
-    try { runtime.value = await api.runtime(id) } catch { runtime.value = null }
+    const result = await api.runtime(id).catch(() => null)
+    if (current === epoch && id === activeProjectId.value) runtime.value = result
   }
   async function refreshJev(): Promise<JevSettingsView> {
     const current = epoch
@@ -132,5 +137,5 @@ export const useGovernanceStore = defineStore('governance', () => {
     await refreshRuntime()
     return result
   }
-  return { projects, activeProjectId, activeProject, currentVersion, policy, proposals, versions, status, runtime, config, globalConfig, globalConfigSaving, jev, tightenings, probes, rollouts, loading, error, initialize, refreshProjects, selectProject, refreshProject, refreshRuntime, refreshJev, createProject, updateGlobalConfig, updateProjectConfig, expireTightenings, clear }
+  return { projects, activeProjectId, activeProject, currentVersion, inheritedGlobalVersion, hasEffectivePolicy, policy, proposals, versions, status, runtime, config, globalConfig, globalConfigSaving, jev, tightenings, probes, rollouts, loading, error, initialize, refreshProjects, selectProject, refreshProject, refreshRuntime, refreshJev, createProject, updateGlobalConfig, updateProjectConfig, expireTightenings, clear }
 })

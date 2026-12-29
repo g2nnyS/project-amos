@@ -34,10 +34,11 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import {
   createAgentSession,
@@ -47,7 +48,8 @@ import {
 } from '@earendil-works/pi-coding-agent';
 
 import { ACTIVATION_FORMAT, ACTIVATION_FORMAT_VERSION } from '../activation/types.ts';
-import type { PublishedVersion, RuleRecord } from '../control-plane/contracts.ts';
+import type { ProjectManagedConfig, PublishedVersion, RuleRecord } from '../control-plane/contracts.ts';
+import { JevSettingsStore } from '../control-plane/jev-settings.ts';
 import {
   readRuntimeStatus,
   type RuntimeExpectation,
@@ -221,17 +223,7 @@ function preflight(): PreflightResult {
     missing.push('local_llama_url');
   }
 
-  let apiKey = '';
-  if (!existsSync(KEY_FILE)) {
-    missing.push('local_llama_credential');
-  } else {
-    try {
-      apiKey = readFileSync(KEY_FILE, 'utf8').trim();
-    } catch {
-      apiKey = '';
-    }
-    if (apiKey.length === 0) missing.push('local_llama_credential');
-  }
+  if (!existsSync(KEY_FILE)) missing.push('local_llama_credential');
 
   if (missing.length > 0) {
     return {
@@ -251,6 +243,13 @@ function preflight(): PreflightResult {
   if (parsedEndpoint.protocol !== 'http:' && parsedEndpoint.protocol !== 'https:') {
     return skip('local_llama_url_invalid', ['local_llama_url']);
   }
+  let apiKey: string;
+  try {
+    apiKey = readFileSync(KEY_FILE, 'utf8').trim();
+  } catch {
+    return skip('local_llama_credential_invalid', ['local_llama_credential']);
+  }
+  if (apiKey.length === 0) return skip('local_llama_credential_invalid', ['local_llama_credential']);
 
   let jev: LoadedJevConfig;
   try {
@@ -483,6 +482,7 @@ async function main(): Promise<number> {
     rootDir: ROOT,
     dataDir: join(root, 'state'),
     workspace,
+    apiOnly: true,
     port: 0,
     now: () => Date.now(),
   });
@@ -531,7 +531,12 @@ async function main(): Promise<number> {
     return payload as Record<string, unknown>;
   };
 
+  // Review configuration is deployment-global, not a project-supplied path.
+  // Keep the private copy outside the workspace and out of retained evidence.
+  const settingsPath = new JevSettingsStore(governance.paths.dataDir).path;
   try {
+    mkdirSync(dirname(settingsPath), { mode: 0o700, recursive: true });
+    writeFileSync(settingsPath, readFileSync(jevConfigPath), { flag: 'wx', mode: 0o600 });
     const anonymous = await call('GET', '/api/session');
     csrf = String(anonymous.csrfToken ?? '');
     const humanToken = readFileSync(governance.paths.humanTokenPath, 'utf8').trim();
@@ -546,16 +551,15 @@ async function main(): Promise<number> {
       throw new Error('project_response_invalid');
     }
     await call('POST', `/api/projects/${projectId}/config`, {
+      harness: { mode: 'managed', advisoryInjection: true },
       managed: {
-        enabled: true,
         requirementEgress: 'allowed',
         grantTtlMs: 20_000,
         reviewer: review.reviewer,
-        jevConfigPath,
         reviewPolicy: review.policy,
         reviewCalibration: review.calibration,
         ceilingDigest: review.ceilingDigest,
-      },
+      } satisfies Partial<ProjectManagedConfig>,
     });
     const candidate = {
       rules: [
@@ -635,8 +639,8 @@ async function main(): Promise<number> {
     const model = runtime.getModel('local-llama', MODEL);
     if (!model) throw new Error('local_model_unavailable');
 
-    const sessionFor = async () =>
-      createAgentSession({
+    const sessionFor = async () => {
+      const created = await createAgentSession({
         cwd: workspace,
         agentDir,
         model,
@@ -645,6 +649,9 @@ async function main(): Promise<number> {
         sessionManager: SessionManager.inMemory(workspace),
         tools: ['read', 'write'],
       });
+      await created.session.bindExtensions({});
+      return created;
+    };
 
     // 1) Real model completes a read + confirm-approved write exactly once.
     const first = await sessionFor();
@@ -751,6 +758,24 @@ async function main(): Promise<number> {
 
     const confirm = confirmAuthorization[0];
     if (confirm === undefined) throw new Error('confirm_authorization_missing');
+    function checkResult(entry: Record<string, unknown>, expected: 'executed' | 'stopped') {
+      const results = journal.filter(
+        row => row.event === 'result' && row.operationId === entry.operationId,
+      );
+      if (typeof entry.operationId !== 'string' || results.length !== 1 || results[0].status !== expected) {
+        throw new Error('journal_result_mismatch');
+      }
+    }
+    checkResult(confirm, 'executed');
+    for (const denied of denyAuthorization) checkResult(denied, 'stopped');
+    for (const target of ['src/input.txt', 'src/input.py']) {
+      const read = journal.find(row =>
+        row.event === 'authorization' && row.decision === 'allow' && isRecord(row.action) &&
+        row.action.operation === 'file_read' && row.action.target === target,
+      );
+      if (read === undefined) throw new Error('read_authorization_missing');
+      checkResult(read, 'executed');
+    }
     const requirementVersion = confirm.requirementVersion;
     if (
       typeof requirementVersion !== 'number' ||
@@ -833,7 +858,11 @@ async function main(): Promise<number> {
     console.log(JSON.stringify(evidence, null, 2));
     return 0;
   } finally {
-    await governance.close();
+    try {
+      rmSync(settingsPath, { force: true });
+    } finally {
+      await governance.close();
+    }
   }
 }
 

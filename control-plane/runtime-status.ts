@@ -34,6 +34,7 @@ const HARNESSES: readonly HarnessId[] = ['pi', 'opencode'];
 export interface RuntimeExpectation {
   readonly projectId: string;
   readonly version: number | null;
+  readonly globalVersion?: number | null;
   readonly activationDigest: string;
   readonly policyVersion: string;
   readonly epoch: number;
@@ -65,6 +66,7 @@ export function readRuntimeStatus(
       ? null
       : {
           version: expectation.version ?? 0,
+          ...(expectation.globalVersion == null ? {} : { globalVersion: expectation.globalVersion }),
           activationDigest: expectation.activationDigest,
           policyVersion: expectation.policyVersion,
         };
