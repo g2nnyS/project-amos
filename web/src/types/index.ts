@@ -1,4 +1,4 @@
-import type { RuleRecord as ContractRuleRecord, SaveJevSettingsInput } from '../../../control-plane/contracts.ts'
+import type { RuleRecord as ContractRuleRecord, RuntimeStatus as ContractRuntimeStatus, SaveJevSettingsInput } from '../../../control-plane/contracts.ts'
 
 export type * from '../../../control-plane/contracts.ts'
 
@@ -79,7 +79,7 @@ export interface HarnessRuntimeObservation {
 export interface HarnessRuntimeStatus {
   status: HarnessRuntimeState
   runtime: HarnessRuntimeReport | null
-  published: { version: number; activationDigest: string; policyVersion?: string } | null
+  published: ContractRuntimeStatus['published']
   projection: ManagedProjectionStatus
   /** Latest load report per harness, not every running session. */
   harnesses: Record<HarnessId, HarnessRuntimeObservation>

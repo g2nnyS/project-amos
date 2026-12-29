@@ -7,9 +7,10 @@ import { parse as parseYaml } from 'yaml';
 
 import { MANDATORY_LEGACY_RULE_REFS } from '../catalog/migration-map.ts';
 import { loadActivationRuntime } from '../adapters/shared/activation-guidance.ts';
+import { readHostProjection } from '../adapters/shared/host-projection.ts';
 import { writeHarnessRuntimeReport } from '../adapters/shared/runtime-report.ts';
 import type { Candidate, ControlPlane, PublishedVersion, RuleRecord } from './contracts.ts';
-import { writeActivationArtifact } from './cli.ts';
+import { writeActivationArtifact, writeProjectArtifacts } from './cli.ts';
 import { serializePolicyDocument, parsePolicyDocument } from './document.ts';
 import { readRuntimeStatus } from './runtime-status.ts';
 import { createControlPlane } from './store.ts';
@@ -18,6 +19,7 @@ import {
   futureIso,
   human,
   makeAdvisoryRule,
+  makeCandidate,
   makeRule,
   readSchema,
   type TestClock,
@@ -144,6 +146,65 @@ test('publication compiles the P1 snapshot, writes a loadable artifact, and bind
   if (loaded.status === 'ready') {
     assert.equal(loaded.runtime.epoch, 1);
     assert.equal(loaded.runtime.execution('runtime').digest, activation.enforcement.runtime.digest);
+  }
+});
+
+test('inherited-only projections load in the workspace and retain the entire global activation', (t) => {
+  const { cp, clock, workspace } = fixture(t);
+  const rule = projectRule('shared-write', {
+    on_hit: 'deny',
+    predicate: [
+      { op: 'op_in', args: { operations: ['file_write'] } },
+      { op: 'target_glob', args: { patterns: ['${SESSION_WORKSPACE}/locked.ts'] } },
+    ],
+  });
+  const global = publish(cp, clock, 'global', makeCandidate([rule]));
+  cp.updateGlobalConfig({ mode: 'managed' }, human());
+  const project = cp.createProject({ name: 'Inherit', workspace }, human());
+  const action = { tool: 'write', operation: 'file_write', target: join(workspace, 'locked.ts') };
+  assert.ok(cp.simulate(project.id, { action }).matched_rule_ids.includes(rule.id));
+  const expected = global.snapshot.activationSnapshot.activeRules.map((entry) => entry.id);
+  const guidance = global.snapshot.activationSnapshot.activeRules.find((entry) => entry.rule === null);
+  assert.ok(guidance);
+  const collision = cp.validateCandidate(project.id, makeCandidate([projectRule(guidance.id)]));
+  assert.ok(collision.issues.some((issue) => issue.code === 'global_rule_conflict'));
+  for (const version of [0, 1]) {
+    if (version === 1) publish(cp, clock, project.id, makeCandidate([]));
+    const host = readHostProjection(workspace);
+    assert.equal(host.status, 'ready');
+    assert.equal(host.projection.projectId, project.id);
+    assert.equal(host.projection.managed.enabled, true);
+    const loaded = loadActivationRuntime({ ...host.projection.activation, workspace });
+    assert.equal(loaded.status, 'ready');
+    assert.equal(loaded.runtime.activationDigest, host.projection.activationDigest);
+    assert.deepEqual(loaded.runtime.snapshot.activeRules.map((entry) => entry.id), expected);
+    assert.equal(cp.getRuntimeStatus(project.id).projection.status, 'written');
+  }
+});
+
+test('startup backfills a missing inherited projection without inventing a project publication', (t) => {
+  const { cp, clock, workspace, root } = fixture(t, false);
+  const project = cp.createProject({ name: 'Existing workspace', workspace }, human());
+  publish(cp, clock, 'global', makeCandidate([projectRule()]));
+  cp.close();
+  // Older releases skipped workspaces without a local version.
+  rmSync(join(workspace, '.pi', 'activation.json'));
+  rmSync(join(workspace, '.pi', 'amos.managed.json'));
+  let writes = 0;
+  for (let i = 0; i < 2; i++) {
+    const reopened = createControlPlane({
+      databasePath: join(root, 'governance.sqlite'),
+      rawSchema: readSchema(),
+      now: clock.now,
+      writeArtifacts: (input) => { writes++; writeProjectArtifacts(input); },
+    });
+    try {
+      assert.equal(reopened.getRuntimeStatus(project.id).projection.status, 'written');
+      assert.deepEqual(reopened.listVersions(project.id), []);
+      assert.equal(writes, 1);
+    } finally {
+      reopened.close();
+    }
   }
 });
 

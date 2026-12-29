@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ApiClient, ApiError } from '../src/lib/api.js'
 import { generateProposalMeta, generateRollbackProposalMeta } from '../src/lib/editor.js'
+import { activationIssues } from '../src/components/rules/model.js'
 import { setLocale } from '../src/i18n/index.js'
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
@@ -27,6 +28,15 @@ const candidate = {
   ],
   activation: { includedRuleIds: null, excludedRuleIds: [] },
 }
+
+test('an empty selection requires a published global policy and still rejects malformed IDs', () => {
+  const empty = { ...candidate, rules: [] }
+  assert.ok(activationIssues(empty).length > 0)
+  assert.deepEqual(activationIssues(empty, true), [])
+  assert.deepEqual(activationIssues({ ...candidate, activation: { includedRuleIds: [], excludedRuleIds: [] } }, true), [])
+  assert.ok(activationIssues({ ...candidate, rules: [...candidate.rules, ...candidate.rules] }, true).length > 0)
+  assert.ok(activationIssues({ ...empty, activation: { includedRuleIds: ['shared'], excludedRuleIds: ['shared'] } }, true).length > 0)
+})
 
 test('generateProposalMeta creates title, rationale and a 7-day expiry', () => {
   setLocale('zh-CN')

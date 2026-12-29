@@ -34,7 +34,7 @@ published:
   snapshotDigest: sha256:...
   activationDigest: sha256:...
 activation:
-  includedRuleIds: null      # null = 选中全局 + 项目规则；显式数组 = 只选这些
+  includedRuleIds: null      # 继承全局时：null 选用全部项目补充，[] 不额外选用
   excludedRuleIds: []
 injection:
   baselineRuleIds:           # 无信号命中或回退时优先选中的激活规则 ID
@@ -76,8 +76,9 @@ Agent 辅助编写：可使用 [`amos-skill`](https://github.com/g2nnyS/amos-ski
   启动时构建一次；必选基线固定，显式进入每个激活集，不能排除。
 - 项目可新增规则 ID；不能修改/重定义全局规则 ID
   （`global_rule_conflict`），不能排除必选基线（`mandatory_exclusion`）。
-- 同 ID 重复、未知字段、非法谓词、空激活、项目无法覆盖全局 hard deny 均
-  在发布前拒绝。
+- 全局规则发布后，项目即使尚未发布本地版本也会继承全局已启用的规则。
+  `rules: []` 可以清空本地补充，项目的排除项和较弱裁决都不能放宽全局限制。
+  重复 ID、未知字段、非法谓词和合并后为空的激活集均在发布前拒绝。
 - `${SESSION_WORKSPACE}` 只允许出现在 `target_glob` /
   `target_outside_glob` 模式中，编译时展开为项目 workspace。
 - `level` 只影响 advisory 排序/审计优先级，不改变
@@ -98,7 +99,7 @@ npm run console:serve     # 127.0.0.1:4310；可用 --data-dir/--workspace/--por
 ```
 
 - 控制台支持使用 `~/.local/state/amos-governance/human.token` 中的人类令牌登录，也可选择设置并确认 12–1024 字符的密码。浏览器或复用已有服务时，设密需要人类令牌；Tauri 自启动服务通过私有 IPC 获取一次性设置授权。设密后仍可使用令牌登录；令牌不会打印到终端。
-- 项目 workspace 必须是已存在的绝对路径；发布或保存配置时原子写入
+- 项目 workspace 必须是已存在的绝对路径；已有全局发布层时注册项目、发布规则或保存配置会写入
   `<workspace>/.pi/activation.json` 与 `<workspace>/.pi/amos.managed.json`。写入失败不会回滚数据库版本，控制台
   runtime 状态会显示 `never`/`stale`，不会伪装成已生效。
 - `GET /api/projects/:id/runtime` 分别读取 `<workspace>/.pi/runtime.pi.json` 与
@@ -114,6 +115,12 @@ npm run console:serve     # 127.0.0.1:4310；可用 --data-dir/--workspace/--por
 
 - 投影包含解析后的 `harness: { enabled, mode: "log-only" | "managed", advisoryInjection }`、`configDigest`、`activation`、`managed`（固定 `reviewer: "jev"` 与全局配置的 `jevConfigPath`）及 `workflowGate`。
 - 旧版 HTTP reviewer 配置形状（`endpoint`/`model`/`apiKeyEnv`）已退役，遇到时会以 `reviewer_migration_required` 停止，不会隐式放行。
+- **未在控制台注册的工作区**：控制面在数据目录写入 `global-fallback.json`
+  （`amos-global-fallback` v1），包含全局发布层、全局 Harness 设置以及只缺项目
+  身份的激活模板。适配器在本地 `.pi/amos.managed.json` 缺失时读取该文件，按当前
+  工作区编译并验证激活快照；本地项目投影仍然优先。注册项目没有覆盖 Harness
+  设置时继续继承全局默认；全局开启管理后，未覆盖的项目默认也开启管理。
+  项目可单独改为仅记录或停用，不影响其他项目；仅记录和停用模式不拦截调用。
 
 ### 4.2 手工配置 `.pi/amos.json`（无宿主投影时的项目级配置）
 

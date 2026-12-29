@@ -6,7 +6,7 @@ If you are building or maintaining an agent harness and want to integrate Amos's
 
 In the target project's workspace root, load the two files written by the governance console on publication:
 
-- **Host projection (`<workspace>/.pi/amos.managed.json`)**: call `readHostProjection(workspace)` from `adapters/shared/host-projection.ts`. It validates the `amos-managed-host-projection` v2 contract via descriptor checks (`O_NOFOLLOW`) and returns `{ status: 'ready', projection }` with:
+- **Host projection (`<workspace>/.pi/amos.managed.json`)**: call `readHostProjection(workspace)` from `adapters/shared/host-projection.ts`. When no local projection exists, it may compile the control plane's workspace-independent `global-fallback.json` (`amos-global-fallback`) for this workspace and return the same projection shape. It validates the `amos-managed-host-projection` v2 contract via descriptor checks (`O_NOFOLLOW`) and returns `{ status: 'ready', projection }` with:
   - `harness`: `{ enabled, mode: 'log-only' | 'managed', advisoryInjection }`
   - `activation`: `{ snapshotPath, projectId }`
   - `managed` review settings, `workflowGate`, and `configDigest`

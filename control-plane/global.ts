@@ -53,7 +53,10 @@ export function composeEffectiveCandidate(
   const globalRules = global.candidate.rules;
   const globalRuleIds = globalRules.map((rule) => rule.id);
   const globalKnown = uniqueIds([...catalog.ruleIds, ...globalRuleIds]);
-  const globalEffective = selectedIds(global.candidate, globalKnown);
+  const globalEffective = new Set([
+    ...catalog.mandatoryIds,
+    ...selectedIds(global.candidate, globalKnown),
+  ]);
 
   const localRuleIds = local.rules.map((rule) => rule.id);
   const localKnown = uniqueIds([
@@ -61,7 +64,10 @@ export function composeEffectiveCandidate(
     ...globalRuleIds,
     ...localRuleIds,
   ]);
-  const localEffective = selectedIds(local, localKnown);
+  // "All" in a supplement means all its own rules, not every definition in
+  // the inherited catalog (including rules the global publisher disabled).
+  // Explicit IDs can still opt into additional restrictions.
+  const localEffective = selectedIds(local, localRuleIds);
 
   const merged: RuleRecord[] = [];
   const byId = new Map<string, RuleRecord>();

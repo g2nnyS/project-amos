@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -14,6 +14,7 @@ import {
   validateAndCompileCandidate,
   type CandidateCompilation,
   type CompiledCandidate,
+  type ExternalRuleView,
   type RuleValidator,
 } from './compiler.ts';
 import { createTemporaryTighteningPublisher, type AppliedTightening } from '../activation/tighten.ts';
@@ -62,9 +63,9 @@ import type {
 import {
   compileProjectActivation,
   createActivationCatalog,
+  createGlobalFallbackActivationTemplate,
   validationView,
   type ActivationCatalog,
-  type ActivationValidationView,
 } from './activation.ts';
 import { openGovernanceDatabase } from './database.ts';
 import { DomainError, isDomainError } from './errors.ts';
@@ -97,6 +98,7 @@ import {
 import {
   DEFAULT_GLOBAL_CONFIG,
   DEFAULT_PROJECT_CONFIG,
+  buildHostRuntimeConfig,
   buildManagedProjection,
   hostRuntimeConfigDigest,
   managedAuditPath,
@@ -109,6 +111,11 @@ import {
   type RuntimeExpectation,
 } from './runtime-status.ts';
 import { verifyProjectActivationSnapshot } from '../activation/injector.ts';
+import {
+  GLOBAL_FALLBACK_FORMAT,
+  GLOBAL_FALLBACK_VERSION,
+  type GlobalFallbackArtifact,
+} from './global-fallback.ts';
 import {
   classifyDatabaseError,
   isUniqueConstraint,
@@ -158,6 +165,7 @@ interface GlobalFanout {
 interface EffectiveBase {
   readonly snapshot: PublishedVersion['snapshot'];
   readonly candidate: Candidate;
+  readonly globalVersion: number | null;
 }
 
 export function createControlPlane(
@@ -195,6 +203,11 @@ export function createControlPlane(
     (options.databasePath === ':memory:'
       ? join(tmpdir(), 'amos-managed-audit')
       : join(dirname(resolve(options.databasePath)), 'managed-audit'));
+  const globalFallbackPath =
+    options.globalFallbackPath ??
+    (options.databasePath === ':memory:'
+      ? null
+      : join(dirname(resolve(options.databasePath)), 'global-fallback.json'));
 
   try {
     const controlPlane = new GovernanceControlPlane(
@@ -206,10 +219,10 @@ export function createControlPlane(
       options.jevConfigPath ?? null,
       options.publishArtifact,
       options.writeArtifacts,
+      globalFallbackPath,
+      options.writeGlobalFallback,
     );
-    if (opened.migratedFrom !== null) {
-      controlPlane.reemitMigratedProjections();
-    }
+    controlPlane.restoreProjectProjections(opened.migratedFrom !== null);
     return controlPlane;
   } catch (error) {
     database.close();
@@ -217,6 +230,23 @@ export function createControlPlane(
       throw error;
     }
     throw new DomainError('internal_error');
+  }
+}
+
+function writeAtomicPrivateFile(path: string, content: string): void {
+  const target = resolve(path);
+  mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+  const temporary = `${target}.tmp-${process.pid}-${randomUUID()}`;
+  try {
+    writeFileSync(temporary, content, { encoding: 'utf8', mode: 0o600 });
+    renameSync(temporary, target);
+  } catch (error) {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // Preserve the original write failure.
+    }
+    throw error;
   }
 }
 
@@ -232,10 +262,16 @@ class GovernanceControlPlane implements ControlPlane {
     private readonly jevConfigPath: string | null,
     private readonly publishArtifact?: (input: import('./contracts.ts').PublishArtifactInput) => void,
     private readonly writeArtifacts?: (input: import('./contracts.ts').PublishArtifactWrite) => void,
+    private readonly globalFallbackPath: string | null = null,
+    private readonly writeGlobalFallback?: (input: {
+      readonly artifact: string;
+      readonly path: string | null;
+    }) => void,
   ) {
     this.db.exec('PRAGMA foreign_keys = ON');
     this.db.exec('PRAGMA busy_timeout = 5000');
     this.db.exec('PRAGMA synchronous = FULL');
+    this.emitGlobalFallbackArtifact();
   }
 
   close(): void {
@@ -247,48 +283,22 @@ class GovernanceControlPlane implements ControlPlane {
   }
 
   /**
-   * After a real v1/v2 migration, settle due TTLs per project in its own
-   * transaction and then re-emit the persisted projection outside it. A
-   * backward clock or failed settlement skips only that project; the
-   * migration itself stays committed.
+   * Re-emit on schema migration. On ordinary startup, backfill only missing
+   * projections for workspaces skipped by older versions before their first
+   * local publication. Do not rewrite healthy files or create history.
    */
-  reemitMigratedProjections(): void {
+  restoreProjectProjections(migrated: boolean): void {
     if (this.writeArtifacts === undefined && this.publishArtifact === undefined) return;
+    if (!migrated && this.requireProjectRow(GLOBAL_PROJECT_ID).current_version === null) return;
     const actor: Actor = { id: 'system', role: 'human' };
     for (const project of this.listProjects()) {
-      if (project.kind === 'global') continue;
-      if (project.currentVersion === null) continue;
-      try {
-        const nowMs = this.nowMs();
-        const nowIso = new Date(nowMs).toISOString();
-        const row = this.requireProjectRow(project.id);
-        const projection = this.transaction(() => {
-          const base = this.requirePublishedVersion(row);
-          if (base === null) return null;
-          this.settleExpiredTightenings(
-            row,
-            this.readProjectConfigFor(row),
-            nowMs,
-            nowIso,
-            actor,
-          );
-          const effective = this.loadStoredActivation(row, base);
-          return { base, effective };
-        });
-        if (projection === null) continue;
-        this.emitProjectArtifacts(
-          row.id,
-          row.workspace,
-          projection.base.version,
-          projection.effective.tightened ? 'tightening' : 'publish',
-          projection.base.snapshot,
-          projection.effective.snapshot,
-        );
-      } catch {
-        // Migration is committed. A failed re-projection is not a host load;
-        // runtime status continues to report missing/stale until the next
-        // publication or configuration change rewrites it.
+      if (project.workspace === null) continue;
+      if (!migrated) {
+        if (project.currentVersion !== null) continue;
+        const dir = join(project.workspace, '.pi');
+        if (existsSync(join(dir, 'amos.managed.json')) && existsSync(join(dir, 'activation.json'))) continue;
       }
+      this.refreshProjectArtifacts(project.id, actor);
     }
   }
 
@@ -327,7 +337,7 @@ class GovernanceControlPlane implements ControlPlane {
       const nowMs = this.nowMs();
       const nowIso = new Date(nowMs).toISOString();
 
-      return this.transaction(() => {
+      const project = this.transaction(() => {
         const existing = this.db
           .prepare('SELECT id FROM projects WHERE workspace = ?')
           .get(workspace);
@@ -367,6 +377,8 @@ class GovernanceControlPlane implements ControlPlane {
 
         return projectFromRow(this.requireProjectRow(id));
       });
+      this.refreshProjectArtifacts(project.id);
+      return project;
     });
   }
 
@@ -584,7 +596,6 @@ class GovernanceControlPlane implements ControlPlane {
           proposal.base_version,
           effectiveCandidate,
           globalVersion,
-          this.validationViewFor(project),
         );
         const snapshot = effective.snapshot;
 
@@ -705,6 +716,7 @@ class GovernanceControlPlane implements ControlPlane {
             item.activationSnapshot,
           );
         }
+        this.emitGlobalFallbackArtifact();
       }
       return outcome.proposal;
     });
@@ -919,18 +931,16 @@ class GovernanceControlPlane implements ControlPlane {
       if (input.candidate !== undefined) {
         rules = this.compileSimulationDraft(project, input.candidate).enforcement
           .runtime.rules;
-      } else {
-        const version =
-          input.version === undefined ? project.current_version : input.version;
-        if (version === null || version === undefined) {
-          throw new DomainError('not_found');
-        }
-        assertVersionNumber(version);
-        const base = versionFromRow(this.requireVersionRow(projectId, version));
-        // Published simulation keeps the existing global inheritance and
-        // temporary-tightening behavior.
+      } else if (input.version !== undefined) {
+        // An explicit version always names a real local history row.
+        assertVersionNumber(input.version);
+        const base = versionFromRow(this.requireVersionRow(projectId, input.version));
         rules = this.loadEffectiveActivation(project, base).snapshot.enforcement
           .runtime.rules;
+      } else {
+        const projection = this.currentProjection(project);
+        if (projection === null) throw new DomainError('not_found');
+        rules = projection.snapshot.enforcement.runtime.rules;
       }
       // A legal empty runtime projection means "no matching rule"; do not ask
       // the engine to validate an empty table (which is deliberately an error).
@@ -1030,41 +1040,11 @@ class GovernanceControlPlane implements ControlPlane {
       const projectionFailures: string[] = [];
       for (const project of this.listProjects()) {
         if (project.kind === 'global') continue;
-        if (project.currentVersion === null) continue;
-        try {
-          const row = this.requireProjectRow(project.id);
-          // Fanout uses one transaction per project. It settles TTLs that are
-          // already due against the project's existing templates before the
-          // persisted snapshot is projected, so a later read-time expiry can
-          // no longer be written out under an older epoch.
-          const projection = this.transaction(() => {
-            const base = this.requirePublishedVersion(row);
-            if (base === null) return null;
-            this.settleExpiredTightenings(
-              row,
-              this.readProjectConfigFor(row),
-              nowMs,
-              nowIso,
-              actor,
-            );
-            const effective = this.loadStoredActivation(row, base);
-            return { base, effective };
-          });
-          if (projection === null) continue;
-          if (!this.emitProjectArtifacts(
-            row.id,
-            row.workspace,
-            projection.base.version,
-            projection.effective.tightened ? 'tightening' : 'publish',
-            projection.base.snapshot,
-            projection.effective.snapshot,
-          )) {
-            projectionFailures.push(row.id);
-          }
-        } catch {
+        if (!this.refreshProjectArtifacts(project.id, actor)) {
           projectionFailures.push(project.id);
         }
       }
+      this.emitGlobalFallbackArtifact();
       return deepFreeze({ config, projectionFailures });
     });
   }
@@ -1151,24 +1131,7 @@ class GovernanceControlPlane implements ControlPlane {
         });
         return { project, config, effectiveHarness };
       });
-      if (outcome.project.current_version !== null) {
-        try {
-          const base = versionFromRow(
-            this.requireVersionRow(outcome.project.id, outcome.project.current_version),
-          );
-          const effective = this.loadStoredActivation(outcome.project, base);
-          this.emitProjectArtifacts(
-            outcome.project.id,
-            outcome.project.workspace,
-            base.version,
-            effective.tightened ? 'tightening' : 'publish',
-            base.snapshot,
-            effective.snapshot,
-          );
-        } catch {
-          // Configuration is committed. Artifact failures surface as stale/missing.
-        }
-      }
+      this.refreshProjectArtifacts(outcome.project.id);
       return deepFreeze({
         ...outcome.config,
         effectiveHarness: outcome.effectiveHarness,
@@ -1180,11 +1143,10 @@ class GovernanceControlPlane implements ControlPlane {
     return this.guard(() => {
       const project = this.requireProjectRow(projectId);
       this.assertWorkspaceProject(project);
-      const base = this.requirePublishedVersion(project);
-      if (base === null) {
+      const effective = this.currentProjection(project);
+      if (effective === null) {
         return readRuntimeStatus(project.workspace, null);
       }
-      const effective = this.loadEffectiveActivation(project, base);
       const config = this.readProjectConfigFor(project);
       const configDigest = hostRuntimeConfigDigest({
         config,
@@ -1194,7 +1156,8 @@ class GovernanceControlPlane implements ControlPlane {
       });
       const effectiveExpectation: RuntimeExpectation = {
         projectId: project.id,
-        version: base.version,
+        version: effective.base.version,
+        globalVersion: effective.globalVersion,
         activationDigest: effective.snapshot.activationDigest,
         policyVersion: effective.snapshot.project.projectConfigVersion,
         epoch: effective.snapshot.epoch,
@@ -2009,24 +1972,60 @@ class GovernanceControlPlane implements ControlPlane {
     return versionFromRow(this.requireVersionRow(project.id, project.current_version));
   }
 
-  private loadStoredActivation(
-    project: ProjectRow,
-    base: PublishedVersion,
-  ): { readonly snapshot: ProjectActivationSnapshot; readonly tightened: boolean } {
-    return this.loadEffectiveActivation(project, base, false);
+  /** Runtime authority is not the same thing as local publication history. */
+  private currentProjection(project: ProjectRow, applyExpiry = true) {
+    const local = this.requirePublishedVersion(project);
+    if (local !== null) {
+      return { base: local.snapshot, ...this.loadEffectiveActivation(project, local, applyExpiry) };
+    }
+    const layer = this.isGlobalProject(project) ? null : this.globalLayer();
+    if (layer === null) return null;
+    const { snapshot, globalVersion } = this.compileGlobalBase(project, null, layer);
+    return { base: snapshot, snapshot: snapshot.activationSnapshot, tightened: false, globalVersion };
+  }
+
+  /** Reproject after commit. Global config fanout and migration must settle
+   * expired tightenings in a per-project transaction before writing files.
+   * Project config edits already settled them against the previous templates. */
+  private refreshProjectArtifacts(projectId: string, settleAs?: Actor): boolean {
+    try {
+      const projection = this.transaction(() => {
+        const project = this.requireProjectRow(projectId);
+        if (settleAs && project.current_version !== null) {
+          const now = this.nowMs();
+          this.settleExpiredTightenings(
+            project, this.readProjectConfigFor(project), now, new Date(now).toISOString(), settleAs,
+          );
+        }
+        return this.currentProjection(project, false);
+      });
+      if (projection === null) return true;
+      return this.emitProjectArtifacts(
+        projectId,
+        projection.base.workspace,
+        projection.base.version,
+        projection.tightened ? 'tightening' : 'publish',
+        projection.base,
+        projection.snapshot,
+      );
+    } catch {
+      // The database commit stands; runtime status reports missing/stale.
+      return false;
+    }
   }
 
   private loadEffectiveActivation(
     project: ProjectRow,
     base: PublishedVersion,
     applyExpiry = true,
-  ): { readonly snapshot: ProjectActivationSnapshot; readonly tightened: boolean } {
+  ): { readonly snapshot: ProjectActivationSnapshot; readonly tightened: boolean; readonly globalVersion: number | null } {
     const effectiveBase = this.effectiveBase(project, base);
+    const { globalVersion } = effectiveBase;
     const row = this.db
       .prepare('SELECT * FROM tightening_state WHERE project_id = ?')
       .get(project.id) as unknown as TighteningStateRow | undefined;
     if (row === undefined) {
-      return { snapshot: effectiveBase.snapshot.activationSnapshot, tightened: false };
+      return { snapshot: effectiveBase.snapshot.activationSnapshot, tightened: false, globalVersion };
     }
     let snapshot: ProjectActivationSnapshot;
     try {
@@ -2045,7 +2044,7 @@ class GovernanceControlPlane implements ControlPlane {
       throw new DomainError('database_corrupt');
     }
 
-    if (!applyExpiry) return { snapshot, tightened: true };
+    if (!applyExpiry) return { snapshot, tightened: true, globalVersion };
 
     // TTL expiry does not depend on a cleaner running. Reads and decisions
     // compute the post-expiry projection without writing governance state; an
@@ -2070,14 +2069,14 @@ class GovernanceControlPlane implements ControlPlane {
         );
         const expired = context.publisher.expire();
         if (expired.expired.length > 0) {
-          return { snapshot: expired.snapshot, tightened: true };
+          return { snapshot: expired.snapshot, tightened: true, globalVersion };
         }
       } catch (error) {
         if (isDomainError(error)) throw error;
         throw new DomainError('database_corrupt');
       }
     }
-    return { snapshot, tightened: true };
+    return { snapshot, tightened: true, globalVersion };
   }
 
   private isGlobalProject(project: ProjectRow): boolean {
@@ -2118,8 +2117,9 @@ class GovernanceControlPlane implements ControlPlane {
     return { version: version.version, candidate };
   }
 
-  private validationViewForLayer(layer: GlobalLayer | null): ActivationValidationView {
+  private validationViewFor(project: ProjectRow): ExternalRuleView {
     const base = validationView(this.activationCatalog);
+    const layer = this.isGlobalProject(project) ? null : this.globalLayer();
     if (layer === null) return base;
     const allowedRuleIds = new Set(base.allowedRuleIds);
     const globalRules = new Map(base.globalRules);
@@ -2133,13 +2133,8 @@ class GovernanceControlPlane implements ControlPlane {
       allowedRuleIds,
       mandatoryIds: base.mandatoryIds,
       globalRules,
+      inheritsPublishedGlobal: true,
     };
-  }
-
-  private validationViewFor(project: ProjectRow): ActivationValidationView {
-    return this.isGlobalProject(project)
-      ? validationView(this.activationCatalog)
-      : this.validationViewForLayer(this.globalLayer());
   }
 
   private compileEffectiveSnapshot(
@@ -2148,7 +2143,6 @@ class GovernanceControlPlane implements ControlPlane {
     baseVersion: number,
     candidate: Candidate,
     globalVersion: number | null,
-    view: ActivationValidationView,
   ): {
     readonly snapshot: PublishedVersion['snapshot'];
     readonly activationSnapshot: ProjectActivationSnapshot;
@@ -2158,7 +2152,9 @@ class GovernanceControlPlane implements ControlPlane {
       candidate,
       this.compileWorkspace(project),
       this.validator,
-      view,
+      // This is a complete composition, not a supplement. Never allow an
+      // empty final rule table, even if a global version exists.
+      validationView(this.activationCatalog),
     );
     if (compilation.compiled === null) {
       throw new DomainError('candidate_invalid');
@@ -2192,31 +2188,34 @@ class GovernanceControlPlane implements ControlPlane {
    * runtime/status/tightening read the composed current layer instead.
    */
   private effectiveBase(project: ProjectRow, base: PublishedVersion): EffectiveBase {
-    if (this.isGlobalProject(project)) {
-      return { snapshot: base.snapshot, candidate: base.candidate };
-    }
-    const layer = this.globalLayer();
+    const layer = this.isGlobalProject(project) ? null : this.globalLayer();
     if (layer === null) {
-      return { snapshot: base.snapshot, candidate: base.candidate };
+      return { snapshot: base.snapshot, candidate: base.candidate, globalVersion: null };
     }
-    const candidate = composeEffectiveCandidate(
-      layer,
-      base.candidate,
-      this.compositionCatalog(),
-    );
+    return this.compileGlobalBase(project, base, layer);
+  }
+
+  private compileGlobalBase(
+    project: ProjectRow,
+    base: PublishedVersion | null,
+    layer: GlobalLayer,
+  ): EffectiveBase {
+    const version = base?.version ?? 0;
+    const candidate = base === null
+      ? layer.candidate
+      : composeEffectiveCandidate(layer, base.candidate, this.compositionCatalog());
     const effective = this.compileEffectiveSnapshot(
       project,
-      base.version,
-      Math.max(0, base.version - 1),
+      version,
+      Math.max(0, version - 1),
       candidate,
       layer.version,
-      this.validationViewForLayer(layer),
     );
-    return { snapshot: effective.snapshot, candidate: effective.compiled.candidate };
+    return { snapshot: effective.snapshot, candidate: effective.compiled.candidate, globalVersion: layer.version };
   }
 
   /**
-   * Preflight every published workspace project against the NEW global
+   * Preflight every registered workspace project against the NEW global
    * candidate. Aborts on any active tightening state or composition failure and
    * returns the effective artifacts to fan out after the global commit.
    */
@@ -2226,7 +2225,7 @@ class GovernanceControlPlane implements ControlPlane {
   ): GlobalFanout[] {
     const projects = this.db
       .prepare(
-        'SELECT id, name, workspace, current_version, created_at FROM projects WHERE id <> ? AND current_version IS NOT NULL ORDER BY created_at ASC, rowid ASC',
+        'SELECT id, name, workspace, current_version, created_at FROM projects WHERE id <> ? ORDER BY created_at ASC, rowid ASC',
       )
       .all(GLOBAL_PROJECT_ID) as unknown as ProjectRow[];
     for (const project of projects) {
@@ -2239,31 +2238,16 @@ class GovernanceControlPlane implements ControlPlane {
     }
 
     const layer: GlobalLayer = { version: nextGlobalVersion, candidate };
-    const view = this.validationViewForLayer(layer);
     const fanout: GlobalFanout[] = [];
     for (const project of projects) {
-      const base = versionFromRow(
-        this.requireVersionRow(project.id, project.current_version as number),
-      );
-      const effectiveCandidate = composeEffectiveCandidate(
-        layer,
-        base.candidate,
-        this.compositionCatalog(),
-      );
-      const effective = this.compileEffectiveSnapshot(
-        project,
-        base.version,
-        Math.max(0, base.version - 1),
-        effectiveCandidate,
-        nextGlobalVersion,
-        view,
-      );
+      const base = this.requirePublishedVersion(project);
+      const effective = this.compileGlobalBase(project, base, layer);
       fanout.push({
         projectId: project.id,
         workspace: project.workspace,
-        version: base.version,
-        baseSnapshot: base.snapshot,
-        activationSnapshot: effective.activationSnapshot,
+        version: effective.snapshot.version,
+        baseSnapshot: base?.snapshot ?? effective.snapshot,
+        activationSnapshot: effective.snapshot.activationSnapshot,
       });
     }
     return fanout;
@@ -2346,9 +2330,7 @@ class GovernanceControlPlane implements ControlPlane {
     rows: TemporaryTighteningRow[];
   } {
     const effectiveBase = this.effectiveBase(project, base);
-    const currentGlobalVersion = this.isGlobalProject(project)
-      ? null
-      : (this.globalLayer()?.version ?? null);
+    const currentGlobalVersion = effectiveBase.globalVersion;
     const state = this.db
       .prepare('SELECT * FROM tightening_state WHERE project_id = ?')
       .get(project.id) as unknown as TighteningStateRow | undefined;
@@ -2613,6 +2595,58 @@ class GovernanceControlPlane implements ControlPlane {
         'UPDATE tightening_state SET last_observed_at = ?, updated_at = ? WHERE project_id = ? AND last_observed_at < ?',
       )
       .run(nowMs, nowIso, projectId, nowMs);
+  }
+
+  /**
+   * Write the workspace-independent fallback for unregistered workspaces.
+   * Best effort like other host artifacts: publication state is committed first
+   * and a failed write surfaces to runtime readers as a missing artifact.
+   */
+  private emitGlobalFallbackArtifact(): boolean {
+    if (this.globalFallbackPath === null && this.writeGlobalFallback === undefined) {
+      return true;
+    }
+    try {
+      const globalProject = this.requireProjectRow(GLOBAL_PROJECT_ID);
+      const globalConfig = this.readGlobalConfigFor();
+      const globalProjectConfig = this.readProjectConfigFor(globalProject);
+      const layer = this.globalLayer();
+      const auditPath = resolve(this.managedAuditDir, 'global-fallback.jsonl');
+      const runtime = buildHostRuntimeConfig({
+        config: globalProjectConfig,
+        globalConfig,
+        auditPath,
+        jevConfigPath: this.jevConfigPath,
+      });
+      const configDigest = hostRuntimeConfigDigest({
+        config: globalProjectConfig,
+        globalConfig,
+        auditPath,
+        jevConfigPath: this.jevConfigPath,
+      });
+      const activation = createGlobalFallbackActivationTemplate(
+        this.activationCatalog,
+        layer,
+      );
+      const artifact: GlobalFallbackArtifact = {
+        format: GLOBAL_FALLBACK_FORMAT,
+        version: GLOBAL_FALLBACK_VERSION,
+        generatedAt: new Date(this.nowMs()).toISOString(),
+        globalVersion: layer?.version ?? null,
+        configDigest,
+        activation,
+        runtime,
+      };
+      const body = `${JSON.stringify(artifact)}\n`;
+      if (this.writeGlobalFallback !== undefined) {
+        this.writeGlobalFallback({ artifact: body, path: this.globalFallbackPath });
+      } else if (this.globalFallbackPath !== null) {
+        writeAtomicPrivateFile(this.globalFallbackPath, body);
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private emitProjectArtifacts(

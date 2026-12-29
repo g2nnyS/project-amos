@@ -1,5 +1,5 @@
-import type { Candidate, RuleOnHit, RulePredicate, RuleRecord } from '@/types'
-import { t } from '@/i18n'
+import type { Candidate, RuleOnHit, RulePredicate, RuleRecord } from '../../types/index.js'
+import { t } from '../../i18n/index.js'
 
 export type Mutable<T> = { -readonly [P in keyof T]: T[P] extends object ? Mutable<T[P]> : T[P] }
 export type DraftRule = Mutable<RuleRecord>
@@ -85,16 +85,17 @@ export function clone(candidate: Candidate): DraftCandidate {
   // Reactive proxies cannot be structuredClone'd. Rule records are JSON data.
   return JSON.parse(JSON.stringify(candidate)) as DraftCandidate
 }
-export function activationIssues(candidate: DraftCandidate): string[] {
+export function activationIssues(candidate: DraftCandidate, inheritsGlobal = false): string[] {
   const ids = candidate.rules.map(r => r.id)
   const inc = candidate.activation.includedRuleIds
   const exc = candidate.activation.excludedRuleIds
   const issues: string[] = []
-  if (!ids.length || ids.some(id => !id.trim()) || new Set(ids).size !== ids.length) issues.push(t('activationIssues.ids'))
-  if (inc && (!inc.length || new Set(inc).size !== inc.length)) issues.push(t('activationIssues.included'))
+  if (ids.some(id => !id.trim()) || new Set(ids).size !== ids.length) issues.push(t('activationIssues.ids'))
+  if (inc && new Set(inc).size !== inc.length) issues.push(t('activationIssues.included'))
   if (new Set(exc).size !== exc.length) issues.push(t('activationIssues.excluded'))
-  if ([...(inc ?? []), ...exc].some(id => !ids.includes(id))) issues.push(t('activationIssues.unknown'))
+  // Only the service has the full set of published global IDs.
+  if (!inheritsGlobal && [...(inc ?? []), ...exc].some(id => !ids.includes(id))) issues.push(t('activationIssues.unknown'))
   if (inc?.some(id => exc.includes(id))) issues.push(t('activationIssues.overlap'))
-  if (!ids.some(id => (inc === null || inc.includes(id)) && !exc.includes(id))) issues.push(t('activationIssues.empty'))
+  if (!inheritsGlobal && !ids.some(id => (inc === null || inc.includes(id)) && !exc.includes(id))) issues.push(t('activationIssues.empty'))
   return issues
 }

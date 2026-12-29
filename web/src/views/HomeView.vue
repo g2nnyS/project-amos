@@ -108,7 +108,7 @@ const modeNotes = computed<Note[]>(() => {
   if (modeState.value === 'disabled') notes.push({ key: 'disabled', tone: 'neutral', text: t('home.mode.disabledHint') })
   if (managing.value && !reviewReady.value) notes.push({ key: 'reviewer', tone: 'warning', text: t('home.mode.reviewerMissing') })
   if (saving.value) return notes
-  if (!policy.value) notes.push({ key: 'unpublished', tone: 'warning', text: t('home.mode.unpublished') })
+  if (!governance.hasEffectivePolicy) notes.push({ key: 'unpublished', tone: 'warning', text: t('home.mode.unpublished') })
   else if (!governance.runtime) return notes
   else if (governance.runtime.projection.status !== 'written') notes.push({ key: 'projection', tone: 'warning', text: t('home.mode.projectionIssue') })
   else if (loadedHarnesses.value.length) notes.push({ key: 'applied', tone: 'positive', text: t('home.mode.applied', { harnesses: joinNames(loadedHarnesses.value) }) })
@@ -121,7 +121,7 @@ const stats = computed(() => {
     {
       key: 'version', to: '/versions', label: t('home.stats.version'),
       value: policy.value ? `v${policy.value.version}` : t('common.notYetPublished'),
-      note: policy.value ? t('home.stats.versionNote', { date: formatDate(policy.value.createdAt) }) : t('home.stats.versionEmpty'),
+      note: governance.inheritedGlobalVersion !== null ? t('rules.inherited', { version: governance.inheritedGlobalVersion }) : policy.value ? t('home.stats.versionNote', { date: formatDate(policy.value.createdAt) }) : t('home.stats.versionEmpty'),
     },
     { key: 'rules', to: '/rules', label: isGlobal.value ? t('home.stats.rules') : t('home.stats.rulesSupplementary'), value: `${activeRules.value} / ${totalRules.value}`, note: isGlobal.value ? t('home.stats.rulesNote') : t('home.stats.rulesNoteSupplementary') },
     {
@@ -139,9 +139,9 @@ const attention = computed<AttentionItem[]>(() => {
   const items: AttentionItem[] = []
   if (pendingProposals.value.length) items.push({ key: 'pending', tone: 'info', text: t('home.attention.pending', { count: pendingProposals.value.length }), to: '/proposals' })
   if (staleProposals.value.length) items.push({ key: 'stale', tone: 'warning', text: t('home.attention.stale', { count: staleProposals.value.length }), to: '/proposals' })
-  if (!policy.value) items.push({ key: 'unpublished', tone: 'warning', text: t('home.attention.unpublished'), to: '/editor' })
+  if (!governance.hasEffectivePolicy) items.push({ key: 'unpublished', tone: 'warning', text: t('home.attention.unpublished'), to: '/editor' })
   if (isGlobal.value) return items
-  if (policy.value && governance.runtime && governance.runtime.projection.status !== 'written') items.push({ key: 'projection', tone: projection.value.tone, text: t('home.attention.projection', { status: projection.value.label }), to: '/boundary' })
+  if (governance.hasEffectivePolicy && governance.runtime && governance.runtime.projection.status !== 'written') items.push({ key: 'projection', tone: projection.value.tone, text: t('home.attention.projection', { status: projection.value.label }), to: '/boundary' })
   if (savedState.value === 'managed' && !reviewReady.value) items.push({ key: 'reviewer', tone: 'warning', text: t('home.attention.reviewer'), to: '/boundary' })
   for (const row of harnessRows.value) {
     if (row.observation?.status === 'stale') items.push({ key: `report-${row.id}`, tone: 'warning', text: t('home.attention.staleReport', { harness: row.name }), to: '/boundary' })

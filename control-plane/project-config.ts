@@ -30,6 +30,10 @@ import {
   type WorkflowGateConfig,
 } from '../workflow/config.ts';
 import type {
+  GlobalFallbackReview,
+  GlobalFallbackRuntime,
+} from './global-fallback.ts';
+import type {
   GlobalHarnessConfig,
   HarnessMode,
   ProjectConfig,
@@ -645,7 +649,7 @@ export interface ManagedProjectionInput extends HostRuntimeConfigInput {
   readonly publishedAt: string;
 }
 
-function buildHostRuntimeConfig(input: HostRuntimeConfigInput): Record<string, unknown> {
+export function buildHostRuntimeConfig(input: HostRuntimeConfigInput): GlobalFallbackRuntime {
   const config = input.config;
   const managed = config.managed;
   const globalPath = input.jevConfigPath;
@@ -653,7 +657,7 @@ function buildHostRuntimeConfig(input: HostRuntimeConfigInput): Record<string, u
     config,
     input.globalConfig ?? DEFAULT_GLOBAL_CONFIG,
   );
-  let review: Record<string, unknown> | null = null;
+  let review: GlobalFallbackReview | null = null;
   if (
     managed.reviewer === 'jev' &&
     managed.ceilingDigest !== null &&
