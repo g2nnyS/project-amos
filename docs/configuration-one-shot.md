@@ -174,15 +174,24 @@ export { default } from '/abs/path/to/project-amos/dist/adapters/pi/index.js';
 
 ```bash
 npm run build
+AMOS_LIVE_JEV_CONFIG=/path/to/jev.local.json \
+AMOS_LIVE_REVIEW_POLICY=/path/to/review-policy.json \
 AMOS_LOCAL_LLAMA_URL=http://127.0.0.1:8080/v1 \
 AMOS_LOCAL_LLAMA_KEY_FILE=/path/to/llama-server-api-key \
 AMOS_LOCAL_LLAMA_MODEL=gemma-4-e4b \
 npm run probe:live
 ```
 
-探针使用真实本地模型、真实 Pi AgentSession、真实文件副作用和独立模型
-reviewer；8 个合成校准场景 0 false allow。没有本地模型时以固定错误退出，
-不伪造响应。外部 provider 凭据/费用/出境授权不是本轮前提。
+探针需要支持工具调用的本地模型和独立 Jev 服务。`review-policy.json` 必须包含
+`reviewer: "jev"`、`policy`、`calibration`、`ceilingDigest`，且校准证据须真实、
+未过期并与模型、问题版本和策略绑定。仅在已获准将合成任务要求和工作区相对
+目标发送给配置的 reviewer 时运行。全局 Jev 配置临时存放在探针私有状态目录，
+探针结束时删除该副本；不修改用户的控制台配置。
+
+缺少或无法验证前置条件时输出 `live probe SKIPPED`，退出码为 0，**不算验收通过**。
+成功时检查 `evidence.json`、实际文件效果和审计中的授权与执行回执；断言失败时
+退出码为 1。`npm test` 中的回环测试使用真实 Pi 会话和工具，但模型和 Jev 响应
+是测试数据，不替代在线模型验收。
 
 ## 6. 不在本轮
 
