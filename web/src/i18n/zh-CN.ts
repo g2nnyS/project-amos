@@ -1063,6 +1063,10 @@ const zhCN = {
       installed: 'Amos 插件已接入',
       installedNote: '助手重新加载后生效；插件仍是 Stage A 观察者，managed 模式需按项目显式开启。',
       failed: '接入失败。',
+      updateConfirm: '更新接入',
+      outdatedNote: '已安装的 Amos 插件指向了不同的适配器路径或选项。确认后只替换 Amos 插件项，其余配置保持不变。',
+      updated: 'Amos 插件已更新',
+      updatedNote: '助手重新加载后生效；插件仍是 Stage A 观察者，managed 模式需按项目显式开启。',
     },
   },
   toast: {
