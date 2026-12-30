@@ -87,7 +87,7 @@ const installSaving = ref(false)
 const installError = ref('')
 
 function canInstall(h: HarnessDiscoveryItem): boolean {
-  return (h.id === 'pi' || h.id === 'opencode') && h.detected && !h.managed
+  return (h.id === 'pi' || h.id === 'opencode') && h.detected
 }
 async function openInstall(id: string) {
   if (id !== 'pi' && id !== 'opencode') return
@@ -106,14 +106,20 @@ async function openInstall(id: string) {
 }
 async function confirmInstall() {
   const harness = installTarget.value
-  if (!harness || installSaving.value || installPreview.value?.state !== 'fresh') return
+  const preview = installPreview.value
+  if (!harness || installSaving.value || !preview || (preview.state !== 'fresh' && preview.state !== 'outdated')) return
+  const updating = preview.state === 'outdated'
   installSaving.value = true
   installError.value = ''
   try {
     await api.installHarnessPlugin(harness)
     installOpen.value = false
     await loadDiscovery()
-    toast(t('harnesses.install.installed'), t('harnesses.install.installedNote'), 'success')
+    if (updating) {
+      toast(t('harnesses.install.updated'), t('harnesses.install.updatedNote'), 'success')
+    } else {
+      toast(t('harnesses.install.installed'), t('harnesses.install.installedNote'), 'success')
+    }
   } catch (err) {
     installError.value = err instanceof Error ? err.message : t('harnesses.install.failed')
   } finally {
@@ -261,6 +267,11 @@ async function confirmInstall() {
               <p class="mt-2 font-semibold">{{ t('harnesses.install.existing') }}</p>
               <pre class="mt-1 max-h-40 max-w-full overflow-auto rounded border border-border bg-background p-2 font-mono text-[10.5px] text-foreground">{{ installPreview.existing }}</pre>
             </div>
+            <div v-else-if="installPreview.state === 'outdated'" class="rounded-md border border-info/30 bg-info/5 p-3 text-[11.5px] leading-relaxed text-info" role="status">
+              <p>{{ t('harnesses.install.outdatedNote') }}</p>
+              <p class="mt-2 font-semibold">{{ t('harnesses.install.existing') }}</p>
+              <pre class="mt-1 max-h-40 max-w-full overflow-auto rounded border border-border bg-background p-2 font-mono text-[10.5px] text-foreground">{{ installPreview.existing }}</pre>
+            </div>
             <div>
               <p class="text-[11.5px] font-semibold text-foreground">{{ t('harnesses.install.planned') }}</p>
               <pre class="mt-1 max-h-56 max-w-full overflow-auto rounded border border-border bg-background p-2 font-mono text-[10.5px] text-foreground">{{ installPreview.planned }}</pre>
@@ -270,7 +281,7 @@ async function confirmInstall() {
         </div>
         <DialogFooter class="shrink-0">
           <Button variant="outline" size="sm" @click="installOpen = false">{{ t('common.cancel') }}</Button>
-          <Button size="sm" :disabled="installPreview?.state !== 'fresh' || installSaving" @click="confirmInstall">{{ installSaving ? t('common.saving') : t('harnesses.install.confirm') }}</Button>
+          <Button size="sm" :disabled="(installPreview?.state !== 'fresh' && installPreview?.state !== 'outdated') || installSaving" @click="confirmInstall">{{ installSaving ? t('common.saving') : installPreview?.state === 'outdated' ? t('harnesses.install.updateConfirm') : t('harnesses.install.confirm') }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

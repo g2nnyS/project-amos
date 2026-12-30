@@ -1063,6 +1063,10 @@ const enUS: Messages = {
       installed: 'Amos plugin connected',
       installedNote: 'Takes effect after the assistant reloads; the plugin stays a Stage A observer and managed mode needs explicit per-project opt-in.',
       failed: 'The connection failed.',
+      updateConfirm: 'Update',
+      outdatedNote: 'An existing Amos plugin points at a different adapter path or options. Confirming replaces only the Amos entry.',
+      updated: 'Amos plugin updated',
+      updatedNote: 'Takes effect after the assistant reloads; the plugin stays a Stage A observer and managed mode needs explicit per-project opt-in.',
     },
   },
   toast: {

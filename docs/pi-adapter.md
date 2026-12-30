@@ -8,7 +8,7 @@ OpenCode V2 保留为参考适配器。Pi 因用户确认日常主用而解锁�
 
 ### 1. 控制台一键接入与项目投影（推荐）
 
-- **用户级扩展一键安装**：在治理控制台打开 **Harness 检测**（`#/harnesses`），对已探测到的 Pi 点击 **接入 Amos 插件**。控制台会写入 `~/.pi/agent/extensions/amos.js`，一行转发到本仓编译产物 `dist/adapters/pi/index.js`，随 Pi 自动加载（无需每次传 `-e`）。
+- **用户级扩展一键安装**：在治理控制台打开 **Harness 检测**（`#/harnesses`），对已探测到的 Pi 点击 **接入 Amos 插件**。控制台会写入 `~/.pi/agent/extensions/amos.js`，一行转发到本仓编译产物 `dist/adapters/pi/index.js`，随 Pi 自动加载（无需每次传 `-e`）。拉取新代码或移动检出目录后再次打开该对话框，预览显示 `outdated`，确认后原地更新路径。
 - **项目级托管投影**：项目在控制台发布或保存配置后，工作区会生成 `<workspace>/.pi/activation.json` 与 `<workspace>/.pi/amos.managed.json`。Pi 适配器优先读取 `.pi/amos.managed.json`（决定 `log-only` 或 `managed` 模式、`advisoryInjection` 开关、Jev 审查配置与 `workflowGate`），并在启动与工具评估时写出 `<workspace>/.pi/runtime.pi.json` 回执。
 
 ### 2. 本地手工配置（无项目投影时的回退）
