@@ -33,13 +33,13 @@ Tauri 启动时复用同状态目录中健康且带控制台的服务，关闭�
 5. 在版本页导出已批准的有效规则 YAML 或完整版本 JSON；回滚生成新提案，不回退版本号。
 6. 治理审计记录状态变化，不复制规则正文或自由文本审批备注。规则和提案详情包含敏感策略信息，仅供本机有权限用户查看。
 
-可选观察日志只在启动时指定，网页不能指定服务器文件路径：
+可选观察日志在启动时固定来源，网页不能指定服务器文件路径：
 
 ```bash
 npm run console:serve -- --audit-log /absolute/path/to/opencode.jsonl
 ```
 
-`--audit-log` 可重复；没有配置时，观察数据明确显示不可用。读取有大小/行数限制，界面会标记截断；不会修改原始日志。
+`--audit-log` 可重复。未显式指定时，服务启动会只读探测本检出与当前工作区已配置的日志路径：`opencode.jsonc` 中 Amos 插件项的 `options.logPath`，以及 `.pi/amos.json` 的 `logPath`（只接受已存在的普通文件，跳过符号链接与畸形配置）。两者都没有时，观察数据明确显示不可用。读取有大小/行数限制，界面会标记截断；只读取文件末尾的最新记录，不会修改原始日志。
 
 ### 备份与恢复
 
@@ -137,7 +137,7 @@ human 可创建项目、提案、审批和撤回；agent 只能读取、校验�
 | GET/POST | `/api/config` | 全局 Harness 默认配置（`enabled`、`mode`、`advisoryInjection`）；POST 仅 human 浏览器变更 |
 | GET/POST | `/api/projects/:id/config` | 项目级 Harness 覆盖、managed、workflowGate、tightening、rollout 配置；POST 仅 human 浏览器变更 |
 | GET | `/api/audit?projectId=&limit=&before=` | 治理事件分页 |
-| GET | `/api/audit/observations` | 启动时配置的脱敏观察日志与覆盖缺口；未配置返回 available:false |
+| GET | `/api/audit/observations` | 启动时配置或自动探测的脱敏观察日志与覆盖缺口；未配置返回 available:false |
 | GET | `/api/schema` | 固定规则 JSON Schema |
 | GET | `/api/seed` | 仓库固定规则导入候选；读取不创建、不批准项目 |
 | GET | `/api/harnesses` | HarnessDiscoveryResult：六个助手的终端探测、插件接入状态与安装信息 |
