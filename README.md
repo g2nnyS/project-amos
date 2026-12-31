@@ -24,7 +24,7 @@
 | **Monolithic `AGENTS.md`** | Relies on model goodwill; ignored when debugging goes off the rails | None until something breaks | Floods every turn with every rule | Copy-pasted markdown files per repo |
 | **Manual "Approve?" popups** | Depends on a human reading every prompt carefully | Fatigue sets in fast; humans end up mashing Enter | Low | Ad-hoc per-session clicks, hard to trace |
 | **Codex `Approve for me`** | Sandbox inside workspace; model reviews out-of-bounds calls | Model reviews escalated calls | Low | Limited to Codex CLI |
-| **Project Amos** | **Rules run before the model**: `deny` blocks outright and no model can override it | **An isolated reviewer checks `confirm` actions once against your live request**; changing your request invalidates old grants | **Injects only task- and file-relevant conventions** instead of dumping the full playbook every turn | One local console for **Pi &amp; OpenCode**, with proposals, versions, rollback, and audit logs |
+| **Project Amos** | **Rules gate supported tool calls in managed mode**: `deny` blocks and the reviewer cannot override it | **A separately configured reviewer evaluates eligible `confirm` actions against your live request**; changing your request invalidates old grants | **Injects only task- and file-relevant conventions** instead of dumping the full playbook every turn | One local console for **Pi &amp; OpenCode**, with proposals, versions, rollback, and audit logs |
 
 ---
 
@@ -33,93 +33,130 @@
 Amos is a local governance and pre-execution gating system for AI coding agents that separates human policy control from agent execution:
 
 - **Manage rules in one place**: curate global baselines and per-repo policies in a local console, simulate verdicts before publishing, and approve changes explicitly.
-- **Gate actions before they run**: in managed mode, tool calls hit your rules first — `deny` blocks before execution, `confirm` is checked once against your live request, and `allow` runs with a journal entry.
+- **Gate actions before they run**: in managed mode, supported, normalized tool calls hit your rules first — `deny` blocks before execution, eligible `confirm` calls are checked against your live request, and explicitly permitted actions produce execution records.
 - **Save context window**: engineering conventions are injected on demand for the active file and task, without altering hard rules.
 - **Keep an honest trail**: sanitized audit logs and client receipts show what actually happened, explicitly flagging unsupported tools and opaque shells.
 
-> **Current stage & security boundary**: **Harness-layer MVP**. Installed adapters start in observe-only `log-only` mode; pre-execution blocking turns on only when you enable `managed` mode on a project. Amos enforces at the client plugin layer without an OS sandbox and does not mediate every external side effect. See [Security Model](docs/security-model.md) and [Runtime Status](docs/go-no-go.md).
+> **Current stage & security boundary**: **Harness-layer MVP**. Installed adapters start in observe-only `log-only` mode; pre-execution blocking turns on only when you enable `managed` mode on a project or it inherits an explicitly enabled global managed mode. Amos enforces at the client plugin layer without an OS sandbox, a separate OS identity or complete mediation; local audit records are not tamper-proof. Real-model reviewer acceptance is still open. See [Security Model](docs/security-model.md) and [Runtime Status](docs/go-no-go.md).
 
 ---
 
 ## Quick start
 
-### 1. Install the control panel
+The recommended preview distribution is a source checkout and the local browser console. Amos is not yet published as an installable npm package.
 
-Requires Node.js 26 and npm:
+### 1. Prepare your environment
+
+- Git, **Node.js 26 or newer** and npm. Use a POSIX shell on macOS or Linux for the steps below; Harness detection requires `sh`. Windows desktop builds exist, but the full Windows installation flow is not yet verified.
+- Install and authenticate at least one supported coding assistant, **Pi** or **OpenCode**, separately. Check that it starts and can use your chosen model before integrating Amos. Oh My Pi can use the Pi adapter via its project-level compatibility path; see [the detection guide](docs/harness-discovery-usage.md).
+- Rust is only needed for the optional Tauri desktop build. Codex, Claude Code and DeepSeek Harness are detected but not governed by Amos today.
+
+Clone to a permanent directory you own (the installed plugins reference its compiled files):
 
 ```bash
+git clone https://github.com/g2nnyS/project-amos.git
+cd project-amos
+# Before a preview tag is published, evaluate the candidate:
+# git switch dev
+node --version
 npm ci
 npm run console
 ```
 
-Open the printed `http://127.0.0.1:4310` URL (keep `127.0.0.1` rather than switching to `localhost`). Sign in with the token in `human.token`, or set a login password when prompted (Tauri-launched services authorize password setup automatically; token login always remains available).
+Before running `npm ci`, uncomment `git switch dev` if testing the current candidate before publication. For a published preview, check out its release tag instead. Keep this terminal running.
 
-State defaults to `${XDG_STATE_HOME:-$HOME/.local/state}/amos-governance`, holding `governance.sqlite`, `human.token`, and `agent.token` (`0600` owner-only—never paste tokens into chat or logs; one service instance per state directory). For custom ports, directories, or SSH tunnels, see [Local Governance](docs/local-governance.md).
+### 2. Open and sign in to the console
 
-The browser console is the primary supported path. To use a native window instead, build the optional desktop shell (requires the Rust toolchain):
+Open the address printed by the service, normally `http://127.0.0.1:4310`. Do not substitute `localhost` or expose the service to the network.
+
+The default state directory is `${XDG_STATE_HOME:-$HOME/.local/state}/amos-governance`. Open its `human.token` file locally and paste the token into the console's human-token sign-in form (or use it to set a 12–1024 character login password). The token remains a recovery login method. The separate `agent.token` is for the agent API, not human login or approval. Keep tokens out of model prompts, URLs, chat and Git. Use agent credentials only for authorized local API calls.
+
+On a first run, the console opens the built-in global rules project. The service creates its state directory and credentials automatically; no separate database setup is required. If the default port is occupied, stop the existing service or restart the console on another port using `npm run console:serve -- --port 4311`. Do not run two services against the same state directory. See [Local Governance](docs/local-governance.md) for custom state directories and private SSH forwarding.
+
+### 3. Connect Pi or OpenCode
+
+In **Harnesses** (`#/harnesses`), refresh detection if needed and choose **Connect the Amos plugin** for your installed client. Review the exact write preview and confirm:
+
+| Client | What is changed |
+| --- | --- |
+| Pi | User extension `~/.pi/agent/extensions/amos.js`, forwarding to the built Amos adapter |
+| OpenCode | An Amos plugin entry in `$XDG_CONFIG_HOME/opencode/opencode.jsonc` (default `~/.config/opencode/opencode.jsonc`) |
+
+Installation is user-wide. Back up an existing configuration before proceeding. Amos preserves unrelated entries and refuses conflicting content; it does not silently overwrite the host's configuration. Restart the assistant after connecting. Keep the build directory in place. If the assistant is not detected, check that its command is on the service's `PATH` and `sh` is available.
+
+**Connected** means plugin files were detected, not that enforcement is active. On a fresh install the default is `log-only`. Leave global management off while evaluating a single test project.
+
+### 4. Create a test project and publish the first policy
+
+Use an expendable workspace containing only synthetic files, not production code or credentials. In another terminal:
 
 ```bash
-npm run tauri:dev    # development
-npm run tauri:build  # production bundles
+demo="$(mktemp -d)"
+printf 'Amos preview sandbox\n' > "$demo/README.md"
+printf 'Synthetic fixture; not a real secret\n' > "$demo/preview.key"
+cd "$demo"
+pwd -P
 ```
 
-Desktop bundles are unsigned preview builds and should not be redistributed until signing and notarization are configured. See [src-tauri/README.md](src-tauri/README.md).
+1. In the console, select **New project**, name it and enter the existing absolute path printed by `pwd -P`.
+2. Open **Draft editor** (`#/editor`). For a fresh installation without a published global baseline, load **Built-in example**. Inspect the sample rules before adopting them; they are examples of supported rules, not complete protection. On an existing installation, start from **Current rules** and add only the supplementary rules your workspace needs; do not duplicate inherited IDs.
+3. Click **Check draft**, then **Simulate draft**. With the built-in example and its relevant rules selected, try `fs / file_read / <workspace>/README.md`, then `fs / file_read / <workspace>/preview.key` and `fs / file_write / <workspace>/README.md` (replace `<workspace>` with the absolute directory). These should produce `log`, `deny` and `confirm` respectively. A simulation does not execute anything or grant permission.
+4. Click **Submit for review**. Review the diff in **Requests**, then **Approve and publish** as the human operator. A new version is created and the project configuration is written locally.
+5. Keep the project's mode in **Log only** and restart the selected coding assistant in the demo directory (`pi` or `opencode` using your already configured model). Ask it to read the two synthetic files with its native file-read tool, not a shell, and inspect **Project overview** (`#/boundary`) for the latest load report. If configured, inspect **Call log** as well (see `--audit-log` in [Local Governance](docs/local-governance.md)). The denied fixture is only a recorded hypothetical verdict in this mode; the tool may still execute.
 
-### 2. Connect your harness
+Amos writes `.pi/activation.json` and `.pi/amos.managed.json` into a registered workspace, and the adapters report `.pi/runtime.pi.json` or `.pi/runtime.opencode.json`. A current `loaded` report is evidence that the client loaded the current configuration; `stale`, `never`, `invalid` or `loaded-unverified` is not. Reload the assistant and check the mode and version again before trusting any enforcement claim. Rule changes take effect on reload, not retroactively in running sessions.
 
-1. Open **Harness Detection** (`#/harnesses`) in the control panel.
-2. Find **Pi** (also compatible with Oh My Pi) or **OpenCode** and click **Connect the Amos plugin**.
-3. Review the preview: the dialog shows the exact file and content before writing, and existing conflicting files are never overwritten.
-4. Reload your harness. The plugin starts in observe-only `log-only` mode; one install covers every project.
-5. To turn on enforcement, publish a project and switch it to `managed` mode. The console shows each client's live sync status (`loaded` / `stale` / `never`).
+### 5. Try managed mode (experimental, optional)
 
-After pulling new code or moving the checkout, run `npm ci && npm run build` and reopen the same dialog to update the plugin entry in place.
+Stay in the synthetic workspace. Switch **only this project** to managed mode from its overview/home controls, then start a fresh assistant session and verify the load report shows managed enforcement. Do not turn this on globally for a first trial: workspaces without a local override can inherit the active global mode.
 
-Guides: [Harness Discovery](docs/harness-discovery-usage.md) · [Configuration & Managed Startup](docs/configuration-one-shot.md) · [Pi Adapter Guide](docs/pi-adapter.md) · [Workflow Gate](docs/workflow-gate.md).
+Repeat the two native file-read calls above. The ordinary file should be readable and the synthetic `preview.key` read should be blocked with the corresponding rule in the runtime evidence. For the seed policy, a write to the demo README is a `confirm` action, not an automatic allow. Check the actual tool result and audit; a model's description of what happened is not evidence.
 
----
+To try automatic review of `confirm`, configure the shared **Review service (Jev)** in Settings (`#/settings`), test the connection, and configure the required policy and valid calibration for the reviewer. Requirement egress must be explicitly authorized before sending task text to a review service. Without a valid reviewer, consent or calibration, `confirm` remains blocked; the reviewer cannot override `deny` or expand authorization. See [Managed startup](docs/configuration-one-shot.md) and [Jev integration](docs/jev-integration.md) for the prerequisites. The optional live probe must actually pass; a skipped probe is not a successful test. Until you have verified behavior in your own environment, keep managed mode confined to disposable projects.
 
-## Author and publish rules
+## Everyday use
 
-1. **Pick a scope**: keep shared baseline rules in the built-in Global Project, and create workspace projects only where a repository needs extra rules.
-2. **Edit UI or import YAML**: configure rules in the console (deny / confirm / log / advisory-only) or import a YAML policy file.
-3. **Simulate first**: test drafts or published policies against preset tool calls without running real tools.
-4. **Approve & publish**: submit a proposal, inspect the diff, and publish to update the project workspace files.
-5. **Operate versions & audit**: inspect version history, export YAML/JSON, create rollback proposals, or browse audit and observation logs.
+- **Global rules vs project rules:** publish a shared baseline in the built-in Global Project; projects inherit its active restrictions even before their own local publication and can add stricter supplementary rules. They cannot weaken active global rules. The runtime mode is separate: projects may inherit or explicitly choose log-only, managed or disabled.
+- **Change rules:** edit the current policy, validate and simulate the draft, submit for review, and publish as a human. Publishing a policy is not approval of an individual stopped action. Submitted proposals are immutable.
+- **Roll back:** choose a prior version in **Versions**, generate a rollback proposal, review and publish it as a new version. Reload the assistant to pick it up; do not edit the generated configuration or reset the database by hand.
+- **Review behavior:** use the project load report, rule simulation, governance change log and configured observation logs. Unsupported or opaque actions are coverage gaps, not proof of mediation.
+- **Let an agent draft rules:** load [amos-skill](https://github.com/g2nnyS/amos-skill) from your client's skills directory or ask your assistant to read its `SKILL.md`. It can inspect the schema, draft YAML, validate it, simulate matching and non-matching actions, and submit a proposal with the scoped agent credential if authorized. Import full policy documents through the console/API before proposal creation so injection configuration is preserved. Human approval and publication stay in the console.
 
-### Let your coding agent help with `amos-skill`
+## Pause, update or remove Amos
 
-Instead of writing YAML by hand, point your coding agent at [`amos-skill`](https://github.com/g2nnyS/amos-skill) (install it in your client's skills folder or have the agent read its `SKILL.md`):
+- **Pause enforcement:** switch the project to log-only or disabled (including its local override where necessary); check global defaults if you want to pause all projects. Reload every affected assistant and verify the effective mode. Stopping the console alone does not remove installed plugins or previously published projections.
+- **Update from source:** stop affected sessions and the console, back up the entire private state directory while stopped, check out the intended newer revision, run `npm ci` and `npm run console` again. Review configuration compatibility and recheck the client load report before enabling managed mode.
+- **Uninstall:** stop the affected assistants. Remove only the Amos extension installed at `~/.pi/agent/extensions/amos.js` for Pi, or remove only the Amos plugin entry from OpenCode's config after backing it up. Preserve other extensions, credentials and config. Remove any manually installed project-level Amos extension too, if you added one. Preserve the state directory, audits and project projections for recovery; after disabling the plugin, these files alone do not enforce policy. Only delete the source checkout once no plugin references it. There is no automatic uninstaller in the current preview.
+- **Recover:** back up and restore the complete state directory, not just a live SQLite database file. Keep owner-only directory/file permissions (`0700`/`0600` on POSIX). Do not remove a database or token file to work around a startup error. [Backup and recovery](docs/local-governance.md#备份与恢复) explains the supported procedure.
 
-1. Your agent inspects the active schema and existing baseline, then drafts a complete policy YAML.
-2. It validates the draft and runs simulation checks on matching and non-matching actions to catch false positives early.
-3. With your permission, it submits a proposal using `agent.token`; **final approval and publication always stay with a human in the console.**
-
-Details & API contracts: [Local Governance](docs/local-governance.md) · [Console README](web/README.md) · [`amos-skill`](https://github.com/g2nnyS/amos-skill).
-
----
-
-## Verify the checkout
-
-Run the same checks as CI from the repository root:
+## Verify a development checkout
 
 ```bash
 npm ci
 npm run typecheck
 npm test
+npm run check:gate
+npm run check:instructions
 ```
 
-Optional browser acceptance test:
+Optional browser acceptance: `npm run e2e:smoke` (requires local Chromium). See [CI](https://github.com/g2nnyS/project-amos/actions), [runtime status](docs/go-no-go.md) and [live probe prerequisites](docs/configuration-one-shot.md#5-真实探针). Successful builds and scripted-model tests do not prove real-model review quality or operating-system isolation.
+
+---
+
+## Optional desktop app
 
 ```bash
-npm run e2e:smoke   # requires a local Chromium executable
+npm run tauri:dev    # development; requires Rust toolchain
+npm run tauri:build  # production bundles
 ```
+
+The browser console is the primary supported path. Desktop bundles are currently development builds without signing/notarization and should not be redistributed. See [src-tauri/README.md](src-tauri/README.md).
 
 ---
 
 ## Integrate into your own harness
 
-Amos is a **Runtime Authorization & Governance Layer** with three delivery surfaces: the zero-code host adapters (Pi / OpenCode, used above), a host-agnostic **Core SDK** for runtimes you own, and the optional control plane. See [Delivery Layers & Core SDK boundary](docs/delivery-layers.md).
+Amos is a **Runtime Authorization & Governance Layer** with three delivery surfaces: the zero-code host adapters (Pi / OpenCode, used above), a host-agnostic **Core SDK** (source-level boundary, not a separately published package) for runtimes you own, and the optional control plane. See [Delivery Layers & Core SDK boundary](docs/delivery-layers.md).
 
 To wire Amos gating, Jev review, and dynamic guidance into a custom agent harness, follow the five-step contract used by the built-in Pi and OpenCode adapters:
 
