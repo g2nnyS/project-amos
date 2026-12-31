@@ -643,8 +643,8 @@ export type InstallableHarnessId = 'pi' | 'opencode';
 
 export interface HarnessPluginInstallPreview {
   readonly harness: InstallableHarnessId;
-  /** fresh = will write; installed = already installed; conflict = existing content differs, never auto-overwritten */
-  readonly state: 'fresh' | 'installed' | 'conflict';
+  /** fresh = will write; installed = already installed; outdated = recognizable Amos install with stale content, can be updated in place; conflict = differing user content, never auto-overwritten */
+  readonly state: 'fresh' | 'installed' | 'outdated' | 'conflict';
   readonly targetPath: string;
   /** Exact planned file content (pi) or pretty-printed plugin entry (opencode) for the preview dialog. */
   readonly planned: string;

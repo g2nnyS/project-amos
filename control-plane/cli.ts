@@ -39,6 +39,7 @@ import type { ControlPlane, PublishArtifactWrite, RuleRecord } from './contracts
 import { createGovernanceServer, type GovernanceServer } from './http.ts';
 import { HarnessPluginInstaller } from './harness-plugin-install.ts';
 import { JevSettingsStore } from './jev-settings.ts';
+import { discoverObservationLogPaths } from './observation-sources.ts';
 import { ObservationLogs } from './observations.ts';
 import { PasswordStore } from './password.ts';
 import {
@@ -565,12 +566,21 @@ export async function startServe(options: ServeOptions = {}): Promise<ServeHandl
     } catch {
       guidanceSource = undefined;
     }
-    const auditLogs = (options.auditLogs ?? []).map((path) => {
+    const explicitAuditLogs = (options.auditLogs ?? []).map((path) => {
       if (!isAbsolute(path)) {
         throw new CliError('audit_log_must_be_absolute');
       }
       return path;
     });
+    // Explicit --audit-log paths win; otherwise use candidate logs already
+    // configured in this checkout/workspace (.pi/amos.json, opencode.jsonc).
+    const auditLogs =
+      explicitAuditLogs.length > 0
+        ? explicitAuditLogs
+        : discoverObservationLogPaths({
+            rootDir: paths.rootDir,
+            workspace: paths.workspace,
+          });
 
     service = createControlPlane({
       databasePath: paths.databasePath,

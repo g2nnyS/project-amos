@@ -43,9 +43,9 @@ Amos is a local governance and pre-execution gating system for AI coding agents 
 
 ## Quick start
 
-The recommended preview distribution is a source checkout and the local browser console. Amos is not yet published as an installable npm package.
+The recommended distribution for the first preview (version `0.1.0-preview.1`) is a source checkout and the local browser console. Amos is not yet published as an installable npm package.
 
-### 1. Prepare your environment
+### 1. Install the control panel
 
 - Git, **Node.js 26 or newer** and npm. Use a POSIX shell on macOS or Linux for the steps below; Harness detection requires `sh`. Windows desktop builds exist, but the full Windows installation flow is not yet verified.
 - Install and authenticate at least one supported coding assistant, **Pi** or **OpenCode**, separately. Check that it starts and can use your chosen model before integrating Amos. Oh My Pi can use the Pi adapter via its project-level compatibility path; see [the detection guide](docs/harness-discovery-usage.md).
@@ -69,7 +69,7 @@ Before running `npm ci`, uncomment `git switch dev` if testing the current candi
 
 Open the address printed by the service, normally `http://127.0.0.1:4310`. Do not substitute `localhost` or expose the service to the network.
 
-The default state directory is `${XDG_STATE_HOME:-$HOME/.local/state}/amos-governance`. Open its `human.token` file locally and paste the token into the console's human-token sign-in form (or use it to set a 12–1024 character login password). The token remains a recovery login method. The separate `agent.token` is for the agent API, not human login or approval. Keep tokens out of model prompts, URLs, chat and Git. Use agent credentials only for authorized local API calls.
+The default state directory is `${XDG_STATE_HOME:-$HOME/.local/state}/amos-governance`. Open its `human.token` file locally and paste the token into the console's human-token sign-in form (or use it to set a 12–1024 character login password). The token remains a recovery login method. Tauri-launched services authorize password setup automatically. The separate `agent.token` is for the agent API, not human login or approval. Keep tokens out of model prompts, URLs, chat and Git. Use agent credentials only for authorized local API calls.
 
 On a first run, the console opens the built-in global rules project. The service creates its state directory and credentials automatically; no separate database setup is required. If the default port is occupied, stop the existing service or restart the console on another port using `npm run console:serve -- --port 4311`. Do not run two services against the same state directory. See [Local Governance](docs/local-governance.md) for custom state directories and private SSH forwarding.
 
@@ -82,7 +82,7 @@ In **Harnesses** (`#/harnesses`), refresh detection if needed and choose **Conne
 | Pi | User extension `~/.pi/agent/extensions/amos.js`, forwarding to the built Amos adapter |
 | OpenCode | An Amos plugin entry in `$XDG_CONFIG_HOME/opencode/opencode.jsonc` (default `~/.config/opencode/opencode.jsonc`) |
 
-Installation is user-wide. Back up an existing configuration before proceeding. Amos preserves unrelated entries and refuses conflicting content; it does not silently overwrite the host's configuration. Restart the assistant after connecting. Keep the build directory in place. If the assistant is not detected, check that its command is on the service's `PATH` and `sh` is available.
+Installation is user-wide. Back up an existing configuration before proceeding. Amos preserves unrelated entries and refuses conflicting content. The preview distinguishes `fresh`, `installed`, `outdated` and `conflict`: an outdated Amos entry can be updated in place after confirmation, while an unrelated conflicting entry is never overwritten. Restart the assistant after connecting. Keep the build directory in place. If the assistant is not detected, check that its command is on the service's `PATH` and `sh` is available.
 
 **Connected** means plugin files were detected, not that enforcement is active. On a fresh install the default is `log-only`. Leave global management off while evaluating a single test project.
 
@@ -102,7 +102,7 @@ pwd -P
 2. Open **Draft editor** (`#/editor`). For a fresh installation without a published global baseline, load **Built-in example**. Inspect the sample rules before adopting them; they are examples of supported rules, not complete protection. On an existing installation, start from **Current rules** and add only the supplementary rules your workspace needs; do not duplicate inherited IDs.
 3. Click **Check draft**, then **Simulate draft**. With the built-in example and its relevant rules selected, try `fs / file_read / <workspace>/README.md`, then `fs / file_read / <workspace>/preview.key` and `fs / file_write / <workspace>/README.md` (replace `<workspace>` with the absolute directory). These should produce `log`, `deny` and `confirm` respectively. A simulation does not execute anything or grant permission.
 4. Click **Submit for review**. Review the diff in **Requests**, then **Approve and publish** as the human operator. A new version is created and the project configuration is written locally.
-5. Keep the project's mode in **Log only** and restart the selected coding assistant in the demo directory (`pi` or `opencode` using your already configured model). Ask it to read the two synthetic files with its native file-read tool, not a shell, and inspect **Project overview** (`#/boundary`) for the latest load report. If configured, inspect **Call log** as well (see `--audit-log` in [Local Governance](docs/local-governance.md)). The denied fixture is only a recorded hypothetical verdict in this mode; the tool may still execute.
+5. Keep the project's mode in **Log only** and restart the selected coding assistant in the demo directory (`pi` or `opencode` using your already configured model). Ask it to read the two synthetic files with its native file-read tool, not a shell, and inspect **Project overview** (`#/boundary`) for the latest load report. If available, inspect **Call log** as well. At startup the service can discover existing configured observation logs or accept explicit `--audit-log` paths; if no valid source is found, observations are marked unavailable. See [Local Governance](docs/local-governance.md). The denied fixture is only a recorded hypothetical verdict in this mode; the tool may still execute.
 
 Amos writes `.pi/activation.json` and `.pi/amos.managed.json` into a registered workspace, and the adapters report `.pi/runtime.pi.json` or `.pi/runtime.opencode.json`. A current `loaded` report is evidence that the client loaded the current configuration; `stale`, `never`, `invalid` or `loaded-unverified` is not. Reload the assistant and check the mode and version again before trusting any enforcement claim. Rule changes take effect on reload, not retroactively in running sessions.
 
@@ -125,7 +125,7 @@ To try automatic review of `confirm`, configure the shared **Review service (Jev
 ## Pause, update or remove Amos
 
 - **Pause enforcement:** switch the project to log-only or disabled (including its local override where necessary); check global defaults if you want to pause all projects. Reload every affected assistant and verify the effective mode. Stopping the console alone does not remove installed plugins or previously published projections.
-- **Update from source:** stop affected sessions and the console, back up the entire private state directory while stopped, check out the intended newer revision, run `npm ci` and `npm run console` again. Review configuration compatibility and recheck the client load report before enabling managed mode.
+- **Update from source:** stop affected sessions and the console, back up the entire private state directory while stopped, check out the intended newer revision, run `npm ci` and `npm run console` again (the latter rebuilds the checkout). Alternatively rebuild with `npm ci && npm run build`. Open the same Harnesses plugin dialog to review and confirm an `outdated` plugin's path/options update, especially after moving the checkout; conflicting content is still refused. Restart the assistant, review configuration compatibility and recheck the client load report before enabling managed mode.
 - **Uninstall:** stop the affected assistants. Remove only the Amos extension installed at `~/.pi/agent/extensions/amos.js` for Pi, or remove only the Amos plugin entry from OpenCode's config after backing it up. Preserve other extensions, credentials and config. Remove any manually installed project-level Amos extension too, if you added one. Preserve the state directory, audits and project projections for recovery; after disabling the plugin, these files alone do not enforce policy. Only delete the source checkout once no plugin references it. There is no automatic uninstaller in the current preview.
 - **Recover:** back up and restore the complete state directory, not just a live SQLite database file. Keep owner-only directory/file permissions (`0700`/`0600` on POSIX). Do not remove a database or token file to work around a startup error. [Backup and recovery](docs/local-governance.md#备份与恢复) explains the supported procedure.
 

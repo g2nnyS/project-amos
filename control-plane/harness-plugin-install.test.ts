@@ -250,6 +250,22 @@ test('pi install writes the exact shim, is idempotent and refuses conflicts', as
     isDomainCode('plugin_conflict'),
   );
   assert.equal(readTarget(target), '// tampered\n');
+
+  // A shim that still re-exports an Amos Pi adapter from a different path is
+  // an outdated install and is updated in place.
+  tamperTarget(
+    target,
+    'export { default } from "/old/checkout/dist/adapters/pi/index.js";\n',
+  );
+  const outdated = await installer.preview('pi', environment(home));
+  assert.equal(outdated.state, 'outdated');
+  assert.equal(
+    outdated.existing,
+    'export { default } from "/old/checkout/dist/adapters/pi/index.js";\n',
+  );
+  const updated = await installer.install('pi', environment(home));
+  assert.equal(updated.state, 'installed');
+  assert.equal(readTarget(target), expectedShim);
 });
 
 // Single-shot file helpers: static analysis treats repeated access to the
@@ -348,7 +364,7 @@ test('opencode install merges into an existing config and preserves comments', a
   assert.equal(next.match(/\/\/ trailing comment/g)?.length, 1);
 });
 
-test('opencode install is idempotent and refuses a different amos entry without writing', async (t) => {
+test('opencode install updates a stale amos entry in place and refuses a non-amos entry', async (t) => {
   const repoRoot = createRepoRoot(t);
   const home = createTempDir(t, 'amos-plugin-home-');
   const installer = new Installer(repoRoot);
@@ -360,21 +376,62 @@ test('opencode install is idempotent and refuses a different amos entry without 
   assert.equal(readFileSync(target, 'utf8'), installedText);
 
   const adapterDir = join(repoRoot, 'dist/adapters/opencode-v2');
-  const legacyEntry = {
-    package: adapterDir,
+  // An older Amos entry with relative paths and a retired mode option is
+  // recognizable as Amos and is updated in place.
+  const staleEntry = {
+    package: './dist/adapters/opencode-v2',
     options: {
       mode: 'log-only',
-      rulesPath: join(repoRoot, 'constraints/rules.yaml'),
-      schemaPath: join(repoRoot, 'constraints/schema.json'),
-      logPath: join(repoRoot, 'spike/logs/opencode.jsonl'),
+      rulesPath: './constraints/rules.yaml',
+      schemaPath: './constraints/schema.json',
+      logPath: './spike/logs/opencode.jsonl',
     },
   };
-  const different = JSON.stringify({ plugins: [legacyEntry] }, null, 2);
-  writeFileSync(target, `${different}\n`);
+  const staleDoc =
+    '{\n' +
+    '  // keep this comment\n' +
+    '  "$schema": "https://opencode.ai/config.json",\n' +
+    '  "plugins": [\n' +
+    '    { "package": "some-other-plugin" },\n' +
+    `    ${JSON.stringify(staleEntry)},\n` +
+    '    { "package": "another-plugin" }\n' +
+    '  ],\n' +
+    '  "theme": "dark"\n' +
+    '}\n';
+  writeFileSync(target, staleDoc);
 
   const preview = await installer.preview('opencode', environment(home));
-  assert.equal(preview.state, 'conflict');
-  assert.equal(preview.existing, JSON.stringify(legacyEntry, null, 2));
+  assert.equal(preview.state, 'outdated');
+  assert.equal(preview.existing, JSON.stringify(staleEntry, null, 2));
+
+  const updated = await installer.install('opencode', environment(home));
+  assert.equal(updated.state, 'installed');
+  const next = readFileSync(target, 'utf8');
+  assert.match(next, /\/\/ keep this comment/);
+  assert.equal(next.match(/some-other-plugin/g)?.length, 1);
+  assert.equal(next.match(/another-plugin/g)?.length, 1);
+  assert.equal(next.match(/adapters\/opencode-v2/g)?.length, 1);
+  const entries = pluginEntries(parseJsonc(next));
+  assert.equal(entries.length, 3);
+  assert.deepEqual(asRecord(entries[1]!.options), {
+    rulesPath: join(repoRoot, 'constraints/rules.yaml'),
+    schemaPath: join(repoRoot, 'constraints/schema.json'),
+    logPath: join(repoRoot, 'spike/logs/opencode.jsonl'),
+  });
+  assert.equal(asRecord(entries[1]!).package, adapterDir);
+
+  // A same-named entry without the expected options is user content, not an
+  // outdated Amos install, and must not be overwritten.
+  const foreignEntry = {
+    package: adapterDir,
+    options: { note: 'custom' },
+  };
+  const different = JSON.stringify({ plugins: [foreignEntry] }, null, 2);
+  writeFileSync(target, `${different}\n`);
+
+  const conflict = await installer.preview('opencode', environment(home));
+  assert.equal(conflict.state, 'conflict');
+  assert.equal(conflict.existing, JSON.stringify(foreignEntry, null, 2));
 
   await assert.rejects(
     installer.install('opencode', environment(home)),
