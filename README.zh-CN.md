@@ -56,14 +56,12 @@ Amos 是一个本地运行的 AI Coding Agent 治理与运行期门禁工具，�
 ```bash
 git clone https://github.com/g2nnyS/project-amos.git
 cd project-amos
-# 预览标签发布前可切换至候选分支：
-# git switch dev
 node --version
 npm ci
 npm run console
 ```
 
-在预览标签尚未发布时，执行 `npm ci` 前取消 `git switch dev` 这一行的注释，体验候选版本；预览发布后则检出对应发布标签。启动后保持终端运行。
+`master` 分支跟随最新预览发布。想体验尚未发布的候选改动，可在 `npm ci` 前执行 `git switch dev`；需要固定某个预览版本时，改为检出对应发布标签。启动后保持终端运行。
 
 ### 2. 打开控制台并登录
 

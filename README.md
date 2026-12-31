@@ -56,14 +56,12 @@ Clone to a permanent directory you own (the installed plugins reference its comp
 ```bash
 git clone https://github.com/g2nnyS/project-amos.git
 cd project-amos
-# Before a preview tag is published, evaluate the candidate:
-# git switch dev
 node --version
 npm ci
 npm run console
 ```
 
-Before running `npm ci`, uncomment `git switch dev` if testing the current candidate before publication. For a published preview, check out its release tag instead. Keep this terminal running.
+`master` tracks the latest preview release. To evaluate unreleased changes, run `git switch dev` before `npm ci`; to pin a published preview, check out its release tag instead. Keep this terminal running.
 
 ### 2. Open and sign in to the console
 
