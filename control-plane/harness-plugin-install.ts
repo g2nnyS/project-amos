@@ -26,10 +26,12 @@ import { DomainError } from './errors.ts';
 import { resolveOpenCodeConfigRoot } from './harness-discovery.ts';
 import {
   findAmosPluginEntry,
+  isAmosOpencodeEntry,
   JsoncError,
   locateTopLevelPluginsArray,
   parseJsonc,
   pluginsArrayInsertion,
+  replaceAmosPluginEntry,
 } from './jsonc.ts';
 
 export interface HarnessPluginEnvironment {
@@ -50,14 +52,14 @@ interface PiInspection {
   readonly targetPath: string;
   readonly planned: string;
   readonly existing: string | null;
-  readonly state: 'fresh' | 'installed' | 'conflict';
+  readonly state: 'fresh' | 'installed' | 'outdated' | 'conflict';
 }
 
 interface OpencodeInspection {
   readonly targetPath: string;
   readonly planned: string;
   readonly existing: string | null;
-  readonly state: 'fresh' | 'installed' | 'conflict';
+  readonly state: 'fresh' | 'installed' | 'outdated' | 'conflict';
   readonly mergeIntoExisting: boolean;
   readonly text: string | null;
   readonly entry: OpencodePluginEntry;
@@ -98,7 +100,9 @@ export class HarnessPluginInstaller {
         targetPath: inspection.targetPath,
         planned: inspection.planned,
         existing:
-          inspection.state === 'conflict' ? inspection.existing : null,
+          inspection.state === 'conflict' || inspection.state === 'outdated'
+            ? inspection.existing
+            : null,
         mergeIntoExisting: false,
       };
     }
@@ -109,7 +113,10 @@ export class HarnessPluginInstaller {
       state: inspection.state,
       targetPath: inspection.targetPath,
       planned: inspection.planned,
-      existing: inspection.state === 'conflict' ? inspection.existing : null,
+      existing:
+        inspection.state === 'conflict' || inspection.state === 'outdated'
+          ? inspection.existing
+          : null,
       mergeIntoExisting: inspection.mergeIntoExisting,
     };
   }
@@ -126,7 +133,7 @@ export class HarnessPluginInstaller {
       if (inspection.state === 'conflict') {
         throw new DomainError('plugin_conflict');
       }
-      if (inspection.state === 'fresh') {
+      if (inspection.state === 'fresh' || inspection.state === 'outdated') {
         await this.writeFile(
           inspection.targetPath,
           inspection.planned,
@@ -209,7 +216,9 @@ export class HarnessPluginInstaller {
         ? 'fresh'
         : existing === planned
           ? 'installed'
-          : 'conflict';
+          : isPiAmosShim(existing)
+            ? 'outdated'
+            : 'conflict';
     return { targetPath, planned, existing, state };
   }
 
@@ -244,11 +253,17 @@ export class HarnessPluginInstaller {
     }
 
     if (match.present) {
+      const outdated =
+        !match.identical && isAmosOpencodeEntry(match.entry);
       return {
         targetPath,
         planned,
         existing: match.entryText,
-        state: match.identical ? 'installed' : 'conflict',
+        state: match.identical
+          ? 'installed'
+          : outdated
+            ? 'outdated'
+            : 'conflict',
         mergeIntoExisting: true,
         text,
         entry,
@@ -274,6 +289,23 @@ export class HarnessPluginInstaller {
 
   private opencodeContent(inspection: OpencodeInspection): string {
     const entryJson = JSON.stringify(inspection.entry, null, 2);
+
+    if (inspection.state === 'outdated' && inspection.text !== null) {
+      let content: string;
+      try {
+        content = replaceAmosPluginEntry(inspection.text, entryJson);
+        parseJsonc(content);
+        const match = findAmosPluginEntry(
+          content,
+          this.opencodeAdapterDir,
+          inspection.entry,
+        );
+        if (!match.present || !match.identical) throw new JsoncError();
+      } catch {
+        throw new DomainError('plugin_config_invalid');
+      }
+      return content;
+    }
 
     if (!inspection.mergeIntoExisting) {
       return `${JSON.stringify(
@@ -340,4 +372,12 @@ async function readOptional(path: string): Promise<string | null> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw new DomainError('plugin_install_unavailable');
   }
+}
+
+const PI_AMOS_SHIM_RE =
+  /^export \{ default \} from "[^"\n]*adapters\/pi\/index\.js";\r?\n?$/;
+
+/** A single re-export line pointing at a compiled Amos Pi adapter. */
+function isPiAmosShim(text: string): boolean {
+  return PI_AMOS_SHIM_RE.test(text);
 }

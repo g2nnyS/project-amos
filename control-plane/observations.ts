@@ -121,7 +121,10 @@ async function readBoundedLines(
       return { lines: [], truncated: false, error: 'not_regular_file' };
     }
 
+    // Read the newest entries: the tail of the file is what the console is
+    // about. Bound bytes from the end, then drop any leading partial line.
     const bytesToRead = Math.min(stat.size, maxBytes);
+    const start = stat.size - bytesToRead;
     const buffer = Buffer.alloc(bytesToRead);
     let offset = 0;
     while (offset < bytesToRead) {
@@ -129,7 +132,7 @@ async function readBoundedLines(
         buffer,
         offset,
         bytesToRead - offset,
-        offset,
+        start + offset,
       );
       if (bytesRead === 0) {
         break;
@@ -140,15 +143,15 @@ async function readBoundedLines(
     let truncated = stat.size > bytesToRead;
 
     if (truncated) {
-      // Drop a partial final line rather than manufacturing a malformed record.
-      const lastNewline = text.lastIndexOf('\n');
-      text = lastNewline >= 0 ? text.slice(0, lastNewline) : '';
+      // Drop a partial leading line rather than manufacturing a malformed record.
+      const firstNewline = text.indexOf('\n');
+      text = firstNewline >= 0 ? text.slice(firstNewline + 1) : '';
     }
 
-    const lines = text.split('\n');
+    let lines = text.split('\n');
     if (lines.length > maxLines) {
       truncated = true;
-      lines.length = maxLines;
+      lines = lines.slice(lines.length - maxLines);
     }
     return { lines, truncated, error: null };
   } catch {

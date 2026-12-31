@@ -127,6 +127,8 @@ export interface ExternalRuleView {
   readonly allowedRuleIds: ReadonlySet<string>;
   readonly mandatoryIds: ReadonlySet<string>;
   readonly globalRules: ReadonlyMap<string, RuleRecord>;
+  /** Only local supplements may be empty, never the final policy or the global layer. */
+  readonly inheritsPublishedGlobal?: true;
 }
 
 export function validateAndCompileCandidate(
@@ -185,7 +187,7 @@ export function validateAndCompileCandidate(
   const rules = normalized.rules;
   if (!Array.isArray(rules)) {
     issues.push({ path: 'candidate.rules', code: 'invalid_candidate' });
-  } else if (rules.length === 0) {
+  } else if (rules.length === 0 && !external?.inheritsPublishedGlobal) {
     issues.push({ path: 'candidate.rules', code: 'empty_rules' });
   } else if (rules.length > MAX_RULES_PER_CANDIDATE) {
     issues.push({ path: 'candidate.rules', code: 'payload_too_large' });
@@ -211,7 +213,10 @@ export function validateAndCompileCandidate(
           seen.add(rule.id);
         }
         const global = external?.globalRules.get(rule.id);
-        if (global !== undefined && canonicalJson(global) !== canonicalJson(rule)) {
+        // Catalog-only guidance IDs have no editable RuleRecord. They can be
+        // selected but must not be shadowed by a project rule with the same ID.
+        if (external?.allowedRuleIds.has(rule.id) &&
+            (global === undefined || canonicalJson(global) !== canonicalJson(rule))) {
           issues.push({
             path: `candidate.rules[${index}].id`,
             code: 'global_rule_conflict',
@@ -254,7 +259,7 @@ export function validateAndCompileCandidate(
     };
   }
 
-  if (activationResult === null || rawRules.length === 0) {
+  if (activationResult === null) {
     return {
       result: {
         valid: false,
@@ -265,7 +270,9 @@ export function validateAndCompileCandidate(
   }
 
   try {
-    assertValidTable(expansion.rules);
+    // An empty supplement is not a rule table. The composed policy is checked
+    // separately before it can become an activation.
+    if (expansion.rules.length > 0) assertValidTable(expansion.rules);
   } catch {
     return {
       result: {
@@ -575,7 +582,7 @@ function validateActivation(
     (id) => selected.has(id) && !excludedSet.has(id),
   );
 
-  if (effectiveRuleIds.length === 0) {
+  if (effectiveRuleIds.length === 0 && !external?.inheritsPublishedGlobal) {
     issues.push({
       path: 'candidate.activation',
       code: 'empty_effective_policy',

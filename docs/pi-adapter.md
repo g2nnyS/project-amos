@@ -1,6 +1,6 @@
 # Pi Coding Agent 适配器
 
-当前状态：**默认 Pi 1.4.0 安全适配仍为 Stage A log-only；显式配置 `managed.enabled: true` 可启用限定范围的 Harness 层工具前阻断、Jev confirm 审查与同源动态规范注入（详见 [配置与受管启动](configuration-one-shot.md) 与 [当前决策](decisions.md)）。** 另有独立的工程工作流硬门，可在启用后阻断危险 Shell 并注入 `<amos-guidance>` 工程规范，详见 [工作流硬门](workflow-gate.md)。真实会话日志与派生样本仅保存在本地，不随仓库分发。
+当前状态：**Pi 适配器默认为 Stage A log-only；显式开启管理模式后，可启用限定范围的 Harness 层工具前阻断、Jev confirm 审查与同源动态规范注入（详见 [配置与受管启动](configuration-one-shot.md) 与 [当前决策](decisions.md)）。** 另有独立的工程工作流硬门，可在启用后阻断危险 Shell 并注入 `<amos-guidance>` 工程规范，详见 [工作流硬门](workflow-gate.md)。真实会话日志与派生样本仅保存在本地，不随仓库分发。
 
 OpenCode V2 保留为参考适配器。Pi 因用户确认日常主用而解锁为第二适配器；两者只共享结构化归一化结果、快照评估和 JSONL 记录，不共享模型 provider，也不建立通用 harness 框架。
 
@@ -8,12 +8,12 @@ OpenCode V2 保留为参考适配器。Pi 因用户确认日常主用而解锁�
 
 ### 1. 控制台一键接入与项目投影（推荐）
 
-- **用户级扩展一键安装**：在治理控制台打开 **Harness 检测**（`#/harnesses`），对已探测到的 Pi 点击 **接入 Amos 插件**。控制台会写入 `~/.pi/agent/extensions/amos.js`，一行转发到本仓编译产物 `dist/adapters/pi/index.js`，随 Pi 自动加载（无需每次传 `-e`）。
+- **用户级扩展一键安装**：在治理控制台打开 **Harness 检测**（`#/harnesses`），对已探测到的 Pi 点击 **接入 Amos 插件**。控制台会写入 `~/.pi/agent/extensions/amos.js`，一行转发到本仓编译产物 `dist/adapters/pi/index.js`，随 Pi 自动加载（无需每次传 `-e`）。拉取新代码或移动检出目录后再次打开该对话框，预览显示 `outdated`，确认后原地更新路径。
 - **项目级托管投影**：项目在控制台发布或保存配置后，工作区会生成 `<workspace>/.pi/activation.json` 与 `<workspace>/.pi/amos.managed.json`。Pi 适配器优先读取 `.pi/amos.managed.json`（决定 `log-only` 或 `managed` 模式、`advisoryInjection` 开关、Jev 审查配置与 `workflowGate`），并在启动与工具评估时写出 `<workspace>/.pi/runtime.pi.json` 回执。
 
 ### 2. 本地手工配置（无项目投影时的回退）
 
-`.pi/` 是本地配置目录，已由 `.gitignore` 忽略，不属于仓库内容；未生成 `.pi/amos.managed.json` 时，Pi 扩展通过当次事件的 `ctx.cwd` 读取 `.pi/amos.json`，不依赖进程 cwd：
+`.pi/` 是本地配置目录，已由 `.gitignore` 忽略，不属于仓库内容；没有项目投影和全局回退产物时，Pi 扩展通过当次事件的 `ctx.cwd` 读取 `.pi/amos.json`，不依赖进程 cwd：
 
 ```json
 {
@@ -89,8 +89,7 @@ pi --provider kimi-coding --model kimi-for-coding-highspeed --approve
 ## 当前验证
 
 - 验证以当前 CI 的 `npm run typecheck` 与 `npm test` 结果为准，不在文档中固化会漂移的测试数量。
-- Pi 官方包为 `@earendil-works/pi-coding-agent@^1.4.0` 开发依赖，用于固定扩展 API 类型和真实 CLI 兼容验证。
-- `undici` 通过 `overrides` 固定到 8.12.3，以覆盖 Pi 当前依赖树中的已知漏洞版本；未使用强制降级。
+- Pi 官方包 `@earendil-works/pi-coding-agent` 是开发依赖，用于校验扩展 API 类型和真实会话兼容性。以根目录 `package-lock.json` 和 `npm ci` 为准，升级后运行 `npm audit` 与 `npm audit --omit=dev`。
 
 ### Historical validation
 

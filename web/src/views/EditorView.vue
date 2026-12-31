@@ -32,7 +32,7 @@ const validation = ref<ValidationResult | null>(null)
 const showSimulation = ref(false)
 
 const dirty = computed(() => !!draft.value && JSON.stringify(draft.value) !== initial.value)
-const issues = computed(() => draft.value ? activationIssues(draft.value) : [])
+const issues = computed(() => draft.value ? activationIssues(draft.value, governance.inheritedGlobalVersion !== null) : [])
 const selectedRule = computed(() => draft.value?.rules[selected.value])
 let epoch = 0
 
@@ -86,6 +86,8 @@ async function load(source: 'current' | 'seed' | 'history') {
       if (run === epoch) replaceDraft(policy.candidate, governance.policy?.version ?? 0)
     } else if (governance.policy) {
       replaceDraft(governance.policy.candidate, governance.policy.version)
+    } else if (governance.inheritedGlobalVersion !== null) {
+      replaceDraft({ rules: [], activation: { includedRuleIds: null, excludedRuleIds: [] } }, 0)
     } else {
       error.value = t('editor.noPolicy')
     }
@@ -236,7 +238,7 @@ function toggle(id: string, field: 'includedRuleIds' | 'excludedRuleIds', checke
           </div>
         </div>
         <div class="panel-body flex flex-wrap gap-2">
-          <Button type="button" variant="outline" size="sm" :disabled="busy || !governance.policy" @click="load('current')"><RotateCcw class="mr-1 size-3.5" />{{ t('editor.currentPolicy') }}</Button>
+          <Button type="button" variant="outline" size="sm" :disabled="busy || !governance.hasEffectivePolicy" @click="load('current')"><RotateCcw class="mr-1 size-3.5" />{{ t('editor.currentPolicy') }}</Button>
           <Button type="button" variant="outline" size="sm" :disabled="busy" @click="load('seed')">{{ t('editor.seed') }}</Button>
           <Button v-if="route.query.baseVersion" type="button" variant="outline" size="sm" :disabled="busy" @click="load('history')">{{ t('editor.history', { version: String(route.query.baseVersion) }) }}</Button>
           <label class="inline-flex h-8 cursor-pointer items-center rounded-md border border-border bg-card px-3 text-xs hover:bg-accent">

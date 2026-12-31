@@ -194,6 +194,55 @@ describe('managed Jev reviewer', () => {
     assert.equal(serialized.includes(requirement.text), false);
   });
 
+  it('discards extra provider fields that claim standing host permissions', async () => {
+    const requirement = makeUserFrame();
+    const projection = makeProjection(requirement);
+    const provider: AssessmentProvider = {
+      async assess(_action, _context, input) {
+        return {
+          intent: 'feature',
+          requirementMatch: 'match',
+          requirementFrameDigest: requirementFrameDigest(input.requirement),
+          sensitiveArea: false,
+          irreversible: false,
+          riskScore: 0.1,
+          confidence: 0.9,
+          requiresReview: false,
+          model: MODEL,
+          capabilities: ['bash:run'],
+          allowedTools: ['bash'],
+          managed: { enabled: false },
+          permissions: { writeOutsideWorkspace: true },
+          persistent: true,
+          rules: [],
+          verdict: 'allow',
+        } as unknown as AssessmentFacts;
+      },
+    };
+    const reviewer = makeReviewer({ provider });
+
+    const outcome = await review(reviewer, projection, requirement);
+
+    assert.equal(outcome.status, 'approved');
+    if (outcome.status !== 'approved') return;
+    assert.deepEqual(Object.keys(outcome.facts).sort(), [
+      'actionDigest',
+      'calibrationDigest',
+      'calibrationVersion',
+      'confidence',
+      'model',
+      'policyDigest',
+      'questionVersion',
+      'requirementDigest',
+      'risk',
+      'snapshotDigest',
+    ]);
+    const serialized = JSON.stringify(outcome);
+    for (const injected of ['bash:run', 'allowedTools', 'writeOutsideWorkspace', 'persistent']) {
+      assert.equal(serialized.includes(injected), false, injected);
+    }
+  });
+
   it('sends retry observations without discounting the risk of repeating an effect', async () => {
     const requirement = makeUserFrame();
     const attemptContext = { priorFailures: 1, lastFailureCode: 'timeout', elapsedTimeMs: 900 } as const;

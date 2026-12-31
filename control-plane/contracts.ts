@@ -559,7 +559,9 @@ export interface RuntimeStatus {
   readonly status: HarnessRuntimeState;
   readonly runtime: HarnessRuntimeReport | null;
   readonly published: {
+    /** Local version, or 0 for a workspace inheriting only a published global layer. */
     readonly version: number;
+    readonly globalVersion?: number;
     readonly activationDigest: string;
     readonly policyVersion?: string;
   } | null;
@@ -599,6 +601,16 @@ export interface CreateControlPlaneOptions {
    * Absent means this deployment has no global Jev configured.
    */
   readonly jevConfigPath?: string | null;
+  /**
+   * Generated workspace-independent fallback artifact for unregistered
+   * workspaces. Defaults next to the database (`<dataDir>/global-fallback.json`).
+   */
+  readonly globalFallbackPath?: string;
+  /** Optional test/CLI writer override for the global fallback artifact. */
+  readonly writeGlobalFallback?: (input: {
+    readonly artifact: string;
+    readonly path: string | null;
+  }) => void;
   readonly now?: () => number;
 }
 
@@ -631,8 +643,8 @@ export type InstallableHarnessId = 'pi' | 'opencode';
 
 export interface HarnessPluginInstallPreview {
   readonly harness: InstallableHarnessId;
-  /** fresh = will write; installed = already installed; conflict = existing content differs, never auto-overwritten */
-  readonly state: 'fresh' | 'installed' | 'conflict';
+  /** fresh = will write; installed = already installed; outdated = recognizable Amos install with stale content, can be updated in place; conflict = differing user content, never auto-overwritten */
+  readonly state: 'fresh' | 'installed' | 'outdated' | 'conflict';
   readonly targetPath: string;
   /** Exact planned file content (pi) or pretty-printed plugin entry (opencode) for the preview dialog. */
   readonly planned: string;

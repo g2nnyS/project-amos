@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath, URL } from 'node:url'
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { copyFile, readdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
@@ -40,8 +41,21 @@ const commit = (() => {
   return value
 })()
 
+// The root package version is the single source of truth for the console's
+// About panel; the release test keeps the other manifests aligned with it.
+const version = (() => {
+  const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as { version?: unknown }
+  if (typeof pkg.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(pkg.version)) {
+    throw new Error(`invalid package version: ${JSON.stringify(pkg.version)}`)
+  }
+  return pkg.version
+})()
+
 export default defineConfig({
-  define: { __AMOS_DEV_COMMIT__: JSON.stringify(commit) },
+  define: {
+    __AMOS_DEV_COMMIT__: JSON.stringify(commit),
+    __AMOS_VERSION__: JSON.stringify(version),
+  },
   plugins: [vue(), tailwindcss(), {
     name: 'amos-closed-assets',
     apply: 'build',

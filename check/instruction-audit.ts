@@ -174,13 +174,14 @@ interface PackageJson {
 
 function checkCommandReferences(files: readonly string[], pkg: PackageJson): void {
   const scripts = pkg.scripts ?? {};
-  const allowedInvocations = new Set(['ci', 'install', 'run', 'test']);
+  const builtins = new Set(['audit', 'ci', 'install', 'run', 'test']);
   for (const file of files) {
     if (!existsSync(file)) continue;
     const text = withoutFences(read(file));
-    for (const match of text.matchAll(/`npm (?:run )?([a-zA-Z0-9:@._-]+)/g)) {
-      const name = match[1];
-      if (allowedInvocations.has(name)) continue;
+    for (const match of text.matchAll(/`npm (run )?([a-zA-Z0-9:@._-]+)/g)) {
+      const [, run, name] = match;
+      // `npm audit` is built in, but `npm run audit` needs an actual script.
+      if (!run && builtins.has(name)) continue;
       if (!Object.hasOwn(scripts, name)) {
         fail(`${relative(ROOT, file)} references missing npm script: ${name}`);
       }

@@ -33,6 +33,8 @@ export interface AmosPluginEntryMatch {
   readonly identical: boolean;
   /** Pretty-printed existing entry, or null when absent. */
   readonly entryText: string | null;
+  /** Parsed existing entry when present, for shape checks. */
+  readonly entry?: unknown;
 }
 
 const AMOS_OPENCODE_ADAPTER_SEGMENT = 'adapters/opencode-v2';
@@ -426,8 +428,80 @@ export function findAmosPluginEntry(
       present: true,
       identical: deepEqual(entry, expected),
       entryText: JSON.stringify(entry, null, 2),
+      entry,
     };
   }
 
   return { present: false, identical: false, entryText: null };
+}
+
+/**
+ * True only for an entry shaped like the Amos OpenCode plugin declaration: an
+ * `adapters/opencode-v2` package plus string `options.rulesPath`,
+ * `options.schemaPath` and `options.logPath`. A same-named entry without those
+ * options is user content and must not be silently rewritten as an update.
+ */
+export function isAmosOpencodeEntry(value: unknown): boolean {
+  if (!isRecord(value) || typeof value.package !== 'string') return false;
+  const normalized = value.package.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!normalized.includes(AMOS_OPENCODE_ADAPTER_SEGMENT)) return false;
+  const options = value.options;
+  if (!isRecord(options)) return false;
+  return (
+    typeof options.rulesPath === 'string' &&
+    typeof options.schemaPath === 'string' &&
+    typeof options.logPath === 'string'
+  );
+}
+
+interface PluginEntryRange {
+  readonly start: number;
+  readonly end: number;
+  readonly value: unknown;
+}
+
+/** Byte ranges of the top-level `plugins` array elements, in source order. */
+function topLevelPluginEntries(text: string): PluginEntryRange[] | null {
+  const located = locateTopLevelPluginsArray(text);
+  if (located === null || !located.found) return null;
+  const ranges: PluginEntryRange[] = [];
+  let i = skipTrivia(text, located.arrayStart + 1);
+  while (i < located.arrayEnd) {
+    const start = i;
+    const end = skipValue(text, start);
+    ranges.push({ start, end, value: parseJsonc(text.slice(start, end)) });
+    i = skipTrivia(text, end);
+    if (text[i] === ',') {
+      i = skipTrivia(text, i + 1);
+      continue;
+    }
+    if (i !== located.arrayEnd) throw new JsoncError();
+  }
+  return ranges;
+}
+
+/**
+ * Replace the existing Amos plugin entry inside the top-level `plugins` array
+ * with `entryJson`, preserving every other byte of the document (comments,
+ * other entries and whitespace outside the replaced range).
+ */
+export function replaceAmosPluginEntry(
+  text: string,
+  entryJson: string,
+): string {
+  const entries = topLevelPluginEntries(text);
+  if (entries === null) throw new JsoncError();
+  const target = entries.find((entry) => {
+    if (!isRecord(entry.value) || typeof entry.value.package !== 'string') {
+      return false;
+    }
+    const normalized = entry.value.package
+      .replace(/\\/g, '/')
+      .replace(/\/+$/, '');
+    return normalized.includes(AMOS_OPENCODE_ADAPTER_SEGMENT);
+  });
+  if (target === undefined) throw new JsoncError();
+  const indent = lineIndent(text, target.start);
+  const replacement = indentContinuation(entryJson, indent);
+  return text.slice(0, target.start) + replacement + text.slice(target.end);
 }

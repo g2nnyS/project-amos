@@ -50,7 +50,14 @@ Amos 插件按文件系统标记检测（Pi 的 `~/.pi` 与 OpenCode 配置根�
 
 确认前界面展示写入位置与完整内容；已安装时幂等跳过；已有内容与计划不同时报冲突，不会自动覆盖。安装是用户级一次性动作，所有项目生效；助手重新加载后加载插件。缺少项目投影时插件保持观察器回退。
 
-API：`GET /api/harnesses/plugin?harness=pi|opencode` 返回预览；`POST /api/harnesses/plugin`（human + 浏览器变更）执行安装。
+### 安装与更新
+
+- **安装**：对已探测到的 Pi 或 OpenCode 点击“接入 Amos 插件”，预览后确认写入（状态 `fresh`）。
+- **更新**：插件指向的是本仓编译产物，不是独立发版的包。拉取新代码或移动检出目录后，已装插件里的路径/选项会变旧；再次打开同一对话框时预览状态为 `outdated`，确认后原地更新（Pi 覆盖单行转发文件；OpenCode 只替换 `plugins` 数组里的 Amos 项，其余字节、注释与其他插件保持不变）。状态 `conflict` 表示同名但不像 Amos 配置的内容，仍拒绝覆盖。
+- 代码更新生效方式：`npm ci && npm run build`，然后重新加载助手。更新对话框只修正路径与选项，不改变插件仍是 Stage A 观察者、managed 需按项目显式开启的事实。
+- 手工等价操作：Pi 改 `~/.pi/agent/extensions/amos.js` 的一行转发路径；OpenCode 改 `opencode.jsonc` 中 Amos 项的 `package`/`options` 绝对路径。
+
+API：`GET /api/harnesses/plugin?harness=pi|opencode` 返回预览（`state` 为 `fresh`/`installed`/`outdated`/`conflict`）；`POST /api/harnesses/plugin`（human + 浏览器变更）执行安装或原地更新。
 
 ## 统计与详情
 

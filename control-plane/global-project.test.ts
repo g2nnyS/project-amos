@@ -227,6 +227,106 @@ test('a project without a published global layer keeps its original candidate an
   assert.equal(fixture.writes[0]?.projectId, project.id);
 });
 
+test('a workspace inherits before its first local version, in either registration order', (t) => {
+  const fixture = openService(t);
+  const { cp, writes } = fixture;
+  const register = (name: string) =>
+    cp.createProject({ name, workspace: workspaceFor(fixture, name) }, human());
+  const early = register('early');
+  const action = readAction(fixture);
+  assert.equal(cp.getRuntimeStatus(early.id).status, 'unpublished');
+  expectDomainError(() => cp.simulate(early.id, { action }), 'not_found', 404);
+  assert.equal(cp.validateCandidate(early.id, makeCandidate([])).valid, false);
+  assert.equal(writes.length, 0);
+
+  publishGlobal(fixture, makeCandidate([globalRule()]));
+  const late = register('late');
+  function checkInherited(version: number, verdict: 'deny' | 'confirm') {
+    assert.equal(writes.length, 2);
+    for (const project of [early, late]) {
+      const write = writes.find((item) => item.projectId === project.id);
+      assert.ok(write);
+      const snapshot = write.activationSnapshot;
+      assert.equal(snapshot.project.workspace, project.workspace);
+      assert.equal(snapshot.project.projectConfigVersion, `policy-v0+global-v${version}`);
+      assert.ok(snapshot.epoch > 0);
+      const published = cp.getRuntimeStatus(project.id).published;
+      assert.equal(published?.activationDigest, snapshot.activationDigest);
+      assert.equal(published?.globalVersion, version);
+      assert.equal(published?.version, 0);
+      assert.equal(cp.simulate(project.id, { action }).verdict, verdict);
+      assert.equal(cp.getProject(project.id).currentVersion, null);
+      assert.equal(cp.getCurrentPolicy(project.id), null);
+      assert.deepEqual(cp.listVersions(project.id), []);
+      expectDomainError(() => cp.simulate(project.id, { action, version: 1 }), 'not_found', 404);
+    }
+    writes.length = 0;
+  }
+  checkInherited(1, 'deny');
+  publishGlobal(fixture, makeCandidate([globalRule({ on_hit: 'confirm' })]));
+  checkInherited(2, 'confirm');
+  cp.updateGlobalConfig({ mode: 'managed' }, human());
+  assert.ok(writes.every((write) => JSON.parse(write.managedArtifact).managed.enabled));
+  checkInherited(2, 'confirm');
+  cp.updateProjectConfig(early.id, { harness: { advisoryInjection: true } }, human());
+  assert.deepEqual(writes.map((write) => write.projectId), [early.id]);
+  assert.equal(JSON.parse(writes[0]!.managedArtifact).harness.advisoryInjection, true);
+});
+
+test('management defaults to global, but a project mode override does not change inherited rules', (t) => {
+  const fixture = openService(t);
+  const { cp, writes } = fixture;
+  publishGlobal(fixture, makeCandidate([globalRule()]));
+  cp.updateGlobalConfig({ mode: 'managed' }, human());
+  const project = cp.createProject({ name: 'Modes', workspace: workspaceFor(fixture, 'modes') }, human());
+  const latest = () => JSON.parse(writes.at(-1)!.managedArtifact);
+  const digest = latest().activationDigest;
+  assert.equal(latest().managed.enabled, true);
+  assert.equal(cp.getProjectConfig(project.id).harness.mode, null);
+  cp.updateProjectConfig(project.id, { harness: { mode: 'log-only' } }, human());
+  assert.equal(latest().managed.enabled, false);
+  assert.equal(latest().activationDigest, digest);
+  assert.equal(cp.simulate(project.id, { action: readAction(fixture) }).verdict, 'deny');
+  cp.updateGlobalConfig({ advisoryInjection: true }, human());
+  assert.equal(latest().harness.mode, 'log-only');
+  cp.updateProjectConfig(project.id, { harness: { mode: null } }, human());
+  assert.equal(latest().managed.enabled, true);
+  assert.equal(latest().activationDigest, digest);
+});
+
+test('empty supplements inherit only active global rules; weaker local matches cannot relax them', (t) => {
+  const fixture = openService(t);
+  const { cp, clock } = fixture;
+  const inactive = makeRule('inactive-write', {
+    predicate: [{ op: 'op_in', args: { operations: ['file_write'] } }],
+  });
+  publishGlobal(fixture, makeCandidate([globalRule(), inactive], { excludedRuleIds: [inactive.id] }));
+  const project = cp.createProject({ name: 'Empty', workspace: workspaceFor(fixture, 'empty') }, human());
+  const action = readAction(fixture);
+  const write = { ...action, tool: 'write', operation: 'file_write' };
+  assert.equal(cp.validateCandidate(GLOBAL_ID, makeCandidate([])).valid, false);
+  assert.equal(cp.validateCandidate(project.id, makeCandidate([], { includedRuleIds: ['unknown'] })).valid, false);
+  for (const candidate of [
+    makeCandidate([]),
+    makeCandidate([], { includedRuleIds: [], excludedRuleIds: ['global-deny'] }),
+    makeCandidate([localRule('weak')], { includedRuleIds: [] }),
+    makeCandidate([localRule('weak')]),
+  ]) {
+    assert.equal(cp.validateCandidate(project.id, candidate).valid, true);
+    assert.equal(cp.simulate(project.id, { action, candidate }).verdict, 'deny');
+    assert.equal(cp.simulate(project.id, { action: write, candidate }).verdict, 'allow');
+    publish(cp, clock, project.id, candidate);
+    assert.deepEqual(cp.getCurrentPolicy(project.id)?.candidate, candidate);
+    assert.equal(cp.simulate(project.id, { action }).verdict, 'deny');
+    assert.equal(cp.simulate(project.id, { action: write }).verdict, 'allow');
+  }
+  publish(cp, clock, project.id, makeCandidate([inactive]));
+  assert.equal(cp.simulate(project.id, { action: write }).verdict, 'deny');
+  publish(cp, clock, project.id, makeCandidate([]));
+  assert.equal(cp.simulate(project.id, { action: write }).verdict, 'allow');
+  assert.equal(cp.simulate(project.id, { action }).verdict, 'deny');
+});
+
 test('candidate simulation compiles global drafts and inherits the published global layer', (t) => {
   const fixture = openService(t);
   const read = readAction(fixture);
@@ -487,6 +587,7 @@ test('a global update fans out effective artifacts without changing project vers
   for (const write of writes) {
     assert.equal(write.version, 1);
     assert.equal(write.kind, 'publish');
+    assert.equal(fixture.cp.getRuntimeStatus(write.projectId).published?.globalVersion, 2);
     assert.equal(
       write.activationSnapshot.project.baseVersion,
       'base-v0+global-v2',

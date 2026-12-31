@@ -12,6 +12,8 @@
  * - Root cause analysis of incorrect verdicts
  */
 
+import { createHash } from 'node:crypto';
+
 import { AssessmentFacts } from '../decision/types.ts';
 import {
   createAssessmentId,
@@ -241,12 +243,10 @@ export function instrumentJevReviewer(
         durationMs: completedAt - startedAt,
       };
 
-      try {
-        await auditLog.append(auditRecord);
-      } catch (err) {
-        // Audit failure is logged but doesn't block the response
-        console.error('Failed to append Jev audit record:', err);
-      }
+      // Persisting the audit record is part of the decision. Returning facts
+      // without durable audit evidence would let a caller act on an
+      // unrecorded assessment, so an append failure fails closed.
+      await auditLog.append(auditRecord);
 
       if (error) {
         throw error;
@@ -269,6 +269,5 @@ function hashAction(action: any): string {
     operation: action.operation,
     target: action.target,
   });
-  const crypto = require('crypto');
-  return 'sha256:' + crypto.createHash('sha256').update(json).digest('hex');
+  return 'sha256:' + createHash('sha256').update(json).digest('hex');
 }

@@ -32,7 +32,11 @@ import {
   requirementFrameDigest,
   type RequirementFrame,
 } from '../decision/requirement.ts';
-import type { ManagedReviewFacts, ManagedSemanticReviewer } from '../review/jev-reviewer.ts';
+import type {
+  ManagedReviewFacts,
+  ManagedReviewOutcome,
+  ManagedSemanticReviewer,
+} from '../review/jev-reviewer.ts';
 import type { ReviewProjection } from '../review/projection.ts';
 import { createHarnessGate } from './harness.ts';
 import type { HarnessRequirementState } from './harness.ts';
@@ -535,6 +539,106 @@ describe('managed confirm requirement binding', () => {
     assert.equal(result.action, 'block');
     assert.equal(result.code, 'requirement_changed');
     assert.equal(reviewer.calls, 1);
+    gate.close();
+  });
+
+  test('reviewer output cannot widen host permissions or persist beyond one grant', async () => {
+    const root = mkdtempSync(join('/tmp/opencode', 'amos-harness-widen-'));
+    roots.push(root);
+    const workspace = join(root, 'workspace');
+    mkdirSync(join(workspace, 'src'), { recursive: true });
+    mkdirSync(join(root, 'audit'), { recursive: true });
+    const auditPath = join(root, 'audit', 'managed.jsonl');
+    const base = compilerOptions();
+    const compiler = createProjectActivationCompiler({
+      ...base,
+      rules: [
+        ...base.rules,
+        rule('deny-write', 'deny', 'src/forbidden.ts'),
+        rule('confirm-write', 'confirm', 'src/confirm.ts'),
+      ],
+    });
+    const snapshot = compiler.compile(
+      projectInput({
+        projectId: 'harness-widen',
+        workspace,
+        selectedRuleRefs: [
+          { id: 'deny-write', version: 1 },
+          { id: 'confirm-write', version: 1 },
+        ],
+      }),
+    );
+    const runtime = createActivationRuntime(snapshot, {
+      projectId: 'harness-widen',
+      workspace,
+    });
+    const requirement = frame();
+    const runtimeRulesBefore = JSON.stringify(runtime.execution('runtime').rules);
+    let calls = 0;
+    const reviewer: ManagedSemanticReviewer = {
+      model: MODEL,
+      questionVersion: JEV_QUESTION_SET_VERSION,
+      async review(request): Promise<ManagedReviewOutcome> {
+        calls += 1;
+        if (calls > 1) {
+          return { status: 'stopped', code: 'risk', facts: null };
+        }
+        return {
+          status: 'approved',
+          code: 'approved',
+          facts: {
+            model: MODEL,
+            questionVersion: JEV_QUESTION_SET_VERSION,
+            policyDigest: POLICY_DIGEST,
+            requirementDigest: requirementFrameDigest(requirement),
+            actionDigest: request.projection.requestDigest,
+            snapshotDigest: request.projection.snapshotDigest,
+            risk: 0.1,
+            confidence: 0.9,
+            calibrationVersion: 1,
+            calibrationDigest: digest('f'),
+            capabilities: ['bash:run'],
+            managed: { enabled: false },
+            persistent: true,
+            rules: [],
+            allowedTools: ['bash'],
+          } as ManagedReviewFacts,
+        };
+      },
+    };
+    const fixture: Fixture = { workspace, auditPath, runtime };
+    const options = gateOptions(fixture, ready(requirement), { reviewer, calls: 0 });
+    const policyBefore = JSON.stringify(options.review.policy);
+    const ceilingBefore = options.review.ceilingDigest;
+    const gate = createHarnessGate(options);
+
+    const approved = await gate.preCall(call(fixture, 'call_widen_1'));
+    assert.equal(approved.action, 'allow');
+    assert.equal(approved.code, 'approved');
+    assert.equal(gate.recordResult('call_widen_1', 'executed'), true);
+
+    const second = await gate.preCall(call(fixture, 'call_widen_2'));
+    assert.equal(second.action, 'block');
+    assert.equal(second.code, 'review_risk');
+    assert.equal(calls, 2);
+
+    const denied = await gate.preCall({
+      callId: 'call_widen_deny',
+      action: {
+        tool: 'write',
+        operation: 'file_write',
+        target: join(workspace, 'src', 'forbidden.ts'),
+      },
+    });
+    assert.equal(denied.action, 'block');
+    assert.equal(denied.code, 'denied');
+    assert.equal(denied.review, 'not_required');
+    assert.equal(calls, 2);
+
+    assert.equal(JSON.stringify(runtime.execution('runtime').rules), runtimeRulesBefore);
+    assert.equal(JSON.stringify(options.review.policy), policyBefore);
+    assert.equal(options.review.ceilingDigest, ceilingBefore);
+    assert.equal(options.activation, runtime);
     gate.close();
   });
 

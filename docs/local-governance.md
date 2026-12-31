@@ -33,13 +33,13 @@ Tauri 启动时复用同状态目录中健康且带控制台的服务，关闭�
 5. 在版本页导出已批准的有效规则 YAML 或完整版本 JSON；回滚生成新提案，不回退版本号。
 6. 治理审计记录状态变化，不复制规则正文或自由文本审批备注。规则和提案详情包含敏感策略信息，仅供本机有权限用户查看。
 
-可选观察日志只在启动时指定，网页不能指定服务器文件路径：
+可选观察日志在启动时固定来源，网页不能指定服务器文件路径：
 
 ```bash
 npm run console:serve -- --audit-log /absolute/path/to/opencode.jsonl
 ```
 
-`--audit-log` 可重复；没有配置时，观察数据明确显示不可用。读取有大小/行数限制，界面会标记截断；不会修改原始日志。
+`--audit-log` 可重复。未显式指定时，服务启动会只读探测本检出与当前工作区已配置的日志路径：`opencode.jsonc` 中 Amos 插件项的 `options.logPath`，以及 `.pi/amos.json` 的 `logPath`（只接受已存在的普通文件，跳过符号链接与畸形配置）。两者都没有时，观察数据明确显示不可用。读取有大小/行数限制，界面会标记截断；只读取文件末尾的最新记录，不会修改原始日志。
 
 ### 备份与恢复
 
@@ -51,13 +51,14 @@ npm run console:serve -- --audit-log /absolute/path/to/opencode.jsonl
 ## 不可变条件
 
 - 内置 Global Project 使用稳定 ID `global`、`kind = 'global'`、`workspace = null`，始终位于项目列表首位；普通项目继续使用 `kind = 'project'` 和规范化绝对 workspace。
-- 新项目 `currentVersion = null`，显示“尚未发布”，不能制造空的已批准策略。
-- 全局与项目采用“全局继承 + 项目补充”。项目可新增规则、激活项和注入路由；重定义已发布全局规则会被拒绝，项目排除集合也不会移除全局已激活规则。仓库固定 catalog 的 `mandatory_exclusion` 与 `global_rule_conflict` 防护继续生效。
-- 全局项目自身没有工作区产物。全局发布事务会先组合校验所有已发布项目，再提交全局版本，随后向这些项目扇出重写激活与 managed 产物；项目版本号和历史记录保持不变。任一项目存在临时收紧状态时，全局发布以 `global_tightening_active` 停止。
+- 新项目 `currentVersion = null`，`/policy` 仍为空。若全局已有发布版本，注册时即生成项目专属快照，不创建本地版本；此时 `/simulate` 不传 `version`，`/runtime` 的 `published.version = 0` 表示仅继承，`published.globalVersion` 标明继承的全局版本。旧项目缺少这对产物时，服务启动会补写。
+- 项目权限是全局权限的子集：已启用的全局规则与项目补充规则同时参与裁决，按 `deny > confirm > log > allow` 取最严结果。项目不能重定义或排除已激活的全局规则。有全局发布层时可以发布 `rules: []` 清除本地补充；没有全局发布层时仍拒绝空候选。仓库固定 catalog 的 `mandatory_exclusion` 与 `global_rule_conflict` 防护继续生效。
+- 全局项目自身没有工作区产物。全局发布事务会先组合校验所有已注册项目，再提交全局版本，随后向这些项目重写激活与 managed 产物；项目版本号和历史记录保持不变。任一项目存在临时收紧状态时，全局发布以 `global_tightening_active` 停止。
+- 运行模式独立于规则。项目默认继承全局管理模式，也可以显式选用仅记录或停用。模拟可显示 `deny`，但只有启用了管理模式并加载相应配置的受支持 Harness 才会实际拦截。
 - 审查服务（Jev）是全局配置，不按项目设置：单一私有文件保存在服务数据目录（0700/0600），由 `/api/jev` 全局读写与测试；所有宿主投影中的 Jev 路径由服务注入。项目配置不存储 Jev 路径，旧库行中的历史路径在读取时剥离；启用 Jev reviewer 或工作流闸门消费方而全局服务未配置时，配置编辑与投影以 `jev_not_configured` 停止。历史项目级 Jev 文件保留在数据目录中但不再读取。
 - 项目版本保留原始项目候选和发布时的有效快照。后续全局发布由运行时状态、模拟和产物重写使用最新全局层，项目历史版本保持不可变；产物写入失败通过 `never`/`stale` 状态呈现。
 - 规则校验复用 `constraints/schema.json` 与 `engine/assertValidTable`，保留全部字段和七个操作符。
-- 候选包含完整规则及 `activation: { includedRuleIds: string[] | null, excludedRuleIds: string[] }`。null 表示全部；显式 included 不得与 excluded 重叠；拒绝重复、未知 ID 和空的有效规则集。
+- 候选包含完整规则及 `activation: { includedRuleIds: string[] | null, excludedRuleIds: string[] }`。继承全局时，项目的 `null` 选中全部本地补充，不会自动激活全局未选用的条目；`[]` 表示不额外选用。显式 included 不得与 excluded 重叠；拒绝重复、未知 ID 和空的有效规则集。
 - 只有 `${SESSION_WORKSPACE}` 的既有 glob 替换可用。项目 workspace 必须是已规范化绝对路径，创建后不可变。
 - 提案正文不可修改；修改须提交新提案。审批绑定提案 digest、baseVersion、schema/compiler 版本；过期、已终结或 stale base 不得发布。
 - “批准并发布”是单个 SQLite 事务：校验、版本、快照、审计、提案状态、项目指针一起提交；无异步间隙。重复同一决定只返回原结果，不创建新版本。
@@ -136,7 +137,7 @@ human 可创建项目、提案、审批和撤回；agent 只能读取、校验�
 | GET/POST | `/api/config` | 全局 Harness 默认配置（`enabled`、`mode`、`advisoryInjection`）；POST 仅 human 浏览器变更 |
 | GET/POST | `/api/projects/:id/config` | 项目级 Harness 覆盖、managed、workflowGate、tightening、rollout 配置；POST 仅 human 浏览器变更 |
 | GET | `/api/audit?projectId=&limit=&before=` | 治理事件分页 |
-| GET | `/api/audit/observations` | 启动时配置的脱敏观察日志与覆盖缺口；未配置返回 available:false |
+| GET | `/api/audit/observations` | 启动时配置或自动探测的脱敏观察日志与覆盖缺口；未配置返回 available:false |
 | GET | `/api/schema` | 固定规则 JSON Schema |
 | GET | `/api/seed` | 仓库固定规则导入候选；读取不创建、不批准项目 |
 | GET | `/api/harnesses` | HarnessDiscoveryResult：六个助手的终端探测、插件接入状态与安装信息 |

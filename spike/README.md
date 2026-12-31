@@ -4,7 +4,7 @@
 
 ## 接入方式
 
-1. **控制台一键全局接入（推荐）**：在治理控制台打开 **Harness 检测**（`#/harnesses`），对已探测到的 OpenCode 点击 **接入 Amos 插件**。控制台会在 `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.jsonc` 中追加指向本仓 `dist/adapters/opencode-v2` 的插件项（含绝对路径 `rulesPath`、`schemaPath`、`logPath`），保留已有配置与注释。
+1. **控制台一键全局接入（推荐）**：在治理控制台打开 **Harness 检测**（`#/harnesses`），对已探测到的 OpenCode 点击 **接入 Amos 插件**。控制台会在 `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.jsonc` 中追加指向本仓 `dist/adapters/opencode-v2` 的插件项（含绝对路径 `rulesPath`、`schemaPath`、`logPath`），保留已有配置与注释。检出目录移动或选项变旧时预览显示 `outdated`，确认后只替换 Amos 项。
 2. **项目级配置与模式控制**：插件选项不设置 `mode`。当工作区在控制台完成发布或配置保存后，适配器优先读取 `<workspace>/.pi/amos.managed.json` 与 `<workspace>/.pi/activation.json`，按控制台为该项目解析的模式（`log-only` 或 `managed`）与 `advisoryInjection` 开关运行，并写出 `<workspace>/.pi/runtime.opencode.json` 回执。未生成项目投影时，自动回退为读取 `rulesPath` / `schemaPath` 的 `log-only` 观察模式。
 
 ## 工作方式

@@ -178,6 +178,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keydown))
     <div v-if="governance.loading" class="panel p-5 text-sm" role="status">{{ t('rules.loading') }}</div>
     <div v-else-if="governance.error" class="panel p-5 text-sm text-destructive" role="alert">{{ governance.error }} <button class="ml-2 underline" @click="governance.activeProjectId ? governance.refreshProject() : governance.initialize()">{{ t('common.retry') }}</button></div>
     <EmptyState v-else-if="!governance.activeProjectId" :title="t('common.selectProject')" :description="t('rules.emptyProject')" />
+    <EmptyState v-else-if="!governance.policy && governance.inheritedGlobalVersion !== null" :title="t('rules.inherited', { version: governance.inheritedGlobalVersion })" :description="t('rules.inheritedNote')" />
     <EmptyState v-else-if="!governance.policy" :title="t('rules.noPolicyTitle')" :description="t('rules.noPolicyDescription')" />
     <template v-else>
       <div :id="matrixPanelId" v-show="matrixExpanded">
