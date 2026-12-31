@@ -539,7 +539,7 @@ const enUS: Messages = {
       summary: 'Summary',
       summaryText: 'Manage assistant rules, requests, versions and the change log on this machine.',
       version: 'Version',
-      build: 'Development build',
+      build: 'Preview build',
       license: 'License',
       repository: 'Repository',
       licenseNotice: 'This project is open source under the Apache License 2.0. Use, modification, and distribution are subject to the license terms.',

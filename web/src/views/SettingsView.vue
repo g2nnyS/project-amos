@@ -94,6 +94,7 @@ function onSectionKeydown(event: KeyboardEvent, index: number) {
   focusSectionTab(id)
 }
 const developmentCommit = __AMOS_DEV_COMMIT__
+const appVersion = __AMOS_VERSION__
 const pillClass = 'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-medium'
 const sessionToneClass = computed(() => auth.authenticated
   ? 'border-positive/30 bg-positive/5 text-positive'
@@ -438,7 +439,10 @@ async function testJev() {
           </div>
           <div class="flex items-baseline justify-between gap-6 px-4 py-2.5">
             <dt class="shrink-0 text-muted-foreground">{{ t('settings.about.version') }}</dt>
-            <dd class="tabular min-w-0 text-right text-foreground">{{ t('settings.about.build') }} · <span class="font-mono text-[11.5px]">{{ developmentCommit }}</span></dd>
+            <dd class="min-w-0 text-right text-foreground">
+              <span class="tabular font-mono font-medium">v{{ appVersion }}</span>
+              <span class="tabular mt-0.5 block text-[11px] text-muted-foreground">{{ t('settings.about.build') }} · <span class="font-mono">{{ developmentCommit }}</span></span>
+            </dd>
           </div>
           <div class="flex items-baseline justify-between gap-6 px-4 py-2.5">
             <dt class="shrink-0 text-muted-foreground">{{ t('settings.about.license') }}</dt>

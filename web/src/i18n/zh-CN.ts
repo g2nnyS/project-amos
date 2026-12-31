@@ -539,7 +539,7 @@ const zhCN = {
       summary: '简介',
       summaryText: '在本机管理助手的规则、申请、版本和变更记录。',
       version: '版本',
-      build: '开发测试版',
+      build: '预览版',
       license: '开源协议',
       repository: '项目仓库',
       licenseNotice: '本项目采用 Apache License 2.0 开源协议，允许在遵守协议条款的前提下使用、修改和分发。',
