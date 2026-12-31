@@ -1,6 +1,6 @@
 [package]
 name = "amos-console"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 description = "Amos 本地治理控制台"
 authors = ["Amos maintainers"]
 edition = "2021"

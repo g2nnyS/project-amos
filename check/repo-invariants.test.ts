@@ -222,6 +222,39 @@ test('constraints schema, shipped rules, and shipped-rules fixtures preserve clo
   }
 });
 
+test('release version is valid semver and consistent across manifests', () => {
+  const readJsonVersion = (rel: string): unknown =>
+    (JSON.parse(readFileSync(join(ROOT, rel), 'utf8')) as { version?: unknown }).version;
+
+  const version = readJsonVersion('package.json');
+  assert.equal(typeof version, 'string');
+  assert.match(
+    version as string,
+    /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/,
+    'root package.json version must be valid semver',
+  );
+  assert.equal(readJsonVersion('web/package.json'), version);
+  assert.equal(readJsonVersion('src-tauri/tauri.conf.json'), version);
+
+  const escaped = String(version).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const cargoToml = readFileSync(join(ROOT, 'src-tauri', 'Cargo.toml'), 'utf8');
+  assert.match(
+    cargoToml,
+    new RegExp(`^version = "${escaped}"$`, 'm'),
+    'src-tauri/Cargo.toml version must match package.json',
+  );
+
+  const lock = JSON.parse(
+    readFileSync(join(ROOT, 'package-lock.json'), 'utf8'),
+  ) as {
+    version?: unknown;
+    packages?: Record<string, { version?: unknown }>;
+  };
+  assert.equal(lock.version, version);
+  assert.equal(lock.packages?.['']?.version, version);
+  assert.equal(lock.packages?.web?.version, version);
+});
+
 test('no generated artifacts, local secrets, or private keys are tracked or embedded', () => {
   if (existsSync(join(ROOT, '.git'))) {
     const tracked = execFileSync('git', ['ls-files'], {
