@@ -41,38 +41,41 @@ Amos 是一个本地运行的 AI Coding Agent 治理与运行期门禁工具，�
 
 ---
 
-## 安装与验证
+## 快速开始
 
-需要 Node.js 26 与 npm（如打包桌面端另需 Rust 工具链）：
+### 1. 安装控制面板
+
+需要 Node.js 26 与 npm：
 
 ```bash
 npm ci
-npm run typecheck
-npm test
+npm run console
 ```
 
-可选的真实浏览器验收：
-
-```bash
-npm run e2e:smoke   # 需本机 Chromium
-```
-
----
-
-## 启动治理控制台
-
-```bash
-npm run console        # 构建并启动控制台
-npm run console:serve  # 直接启动已有构建
-npm run service        # 仅构建并启动后台 API
-```
-
-启动后按以下两步进入：
-
-- 打开终端输出的 `http://127.0.0.1:4310`（保持 `127.0.0.1` 地址，勿改用 `localhost`）。
-- 用状态目录里 `human.token` 中的人类令牌登录，也可按提示设置登录密码（Tauri 桌面端自启动会自动完成设密授权；设密后仍可随时用令牌登录）。
+打开终端输出的 `http://127.0.0.1:4310`（保持 `127.0.0.1` 地址，勿改用 `localhost`）。用状态目录里 `human.token` 中的人类令牌登录，也可按提示设置登录密码（Tauri 桌面端自启动会自动完成设密授权；设密后仍可随时用令牌登录）。
 
 状态目录默认位于 `${XDG_STATE_HOME:-$HOME/.local/state}/amos-governance`，包含 `governance.sqlite`、`human.token` 与 `agent.token`（权限 `0600`，切勿贴入聊天或日志；同一目录同时只允许一个服务实例）。自定义端口、数据目录或远程 SSH 隧道见[本地治理控制台](docs/local-governance.md)。
+
+浏览器控制台是主力支持路径。如需原生窗口，可构建可选桌面端（需要 Rust 工具链）：
+
+```bash
+npm run tauri:dev    # 开发模式
+npm run tauri:build  # 生产构建
+```
+
+桌面产物目前尚未签名与公证，仅限本地预览测试，请勿直接分发。详见 [src-tauri/README.md](src-tauri/README.md)。
+
+### 2. 接入你的 Harness
+
+1. 在控制台打开 **Harness 检测**（`#/harnesses`）。
+2. 找到 **Pi**（Oh My Pi 同样兼容）或 **OpenCode**，点击 **接入 Amos 插件**。
+3. 核对预览：对话框会展示写入位置与完整内容，已有冲突文件不会被覆盖。
+4. 重新加载你的 Harness。插件默认以仅记录、不阻断的 `log-only` 模式运行；一次安装，所有项目生效。
+5. 需要正式拦截时，在项目中发布规则并切换为 `managed` 模式；控制台会显示各客户端当前规则的同步状态（`loaded` / `stale` / `never`）。
+
+拉取新代码或移动仓库目录后，执行 `npm ci && npm run build`，再打开同一对话框即可原地更新插件路径与选项。
+
+详细配置与说明见 [Harness 探测指南](docs/harness-discovery-usage.md) · [配置与受管启动](docs/configuration-one-shot.md) · [Pi 适配器说明](docs/pi-adapter.md) · [工作流硬门](docs/workflow-gate.md)。
 
 ---
 
@@ -96,23 +99,21 @@ npm run service        # 仅构建并启动后台 API
 
 ---
 
-## 接入 Agent 客户端（Pi / OpenCode）
+## 验证检出
 
-1. **一键安装插件**：在控制台打开 **Harness 检测**（`#/harnesses`），对检测到的 **Pi**（Oh My Pi 同样兼容）或 **OpenCode** 点击 **接入 Amos 插件**。界面会先预览修改路径与内容，冲突文件不会静默覆盖。装好后默认仅做观察记录，不影响现有习惯。
-2. **开启项目拦截**：在具体项目中发布规则，按需切换为 `managed` 模式后，工具执行前会正式启用拦截与规范注入，控制台也会显示各客户端当前规则是否已同步生效（`loaded` / `stale` / `never`）。
-
-详细配置与说明见 [Harness 探测指南](docs/harness-discovery-usage.md) · [配置与受管启动](docs/configuration-one-shot.md) · [Pi 适配器说明](docs/pi-adapter.md) · [工作流硬门](docs/workflow-gate.md)。
-
----
-
-## 可选桌面应用
+在仓库根目录运行与 CI 相同的检查：
 
 ```bash
-npm run tauri:dev    # 开发模式（需 Rust 工具链）
-npm run tauri:build  # 生产构建
+npm ci
+npm run typecheck
+npm test
 ```
 
-浏览器控制台是目前的主力支持路径。macOS 产物在尚未配置签名与公证前仅限本地开发测试，请勿直接分发。详见 [src-tauri/README.md](src-tauri/README.md)。
+可选的真实浏览器验收：
+
+```bash
+npm run e2e:smoke   # 需本机 Chromium
+```
 
 ---
 

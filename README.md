@@ -41,38 +41,41 @@ Amos is a local governance and pre-execution gating system for AI coding agents 
 
 ---
 
-## Install and verify
+## Quick start
 
-Requires Node.js 26 and npm (desktop builds additionally need the Rust toolchain):
+### 1. Install the control panel
+
+Requires Node.js 26 and npm:
 
 ```bash
 npm ci
-npm run typecheck
-npm test
+npm run console
 ```
 
-Optional browser acceptance test:
-
-```bash
-npm run e2e:smoke   # requires a local Chromium executable
-```
-
----
-
-## Start the governance console
-
-```bash
-npm run console        # build and serve the console
-npm run console:serve  # serve an existing build
-npm run service        # build and serve the API only
-```
-
-Two steps to get in:
-
-- Open the printed `http://127.0.0.1:4310` URL (keep `127.0.0.1` rather than switching to `localhost`).
-- Sign in with the token in `human.token`, or set a login password when prompted (Tauri-launched services authorize password setup automatically; token login always remains available).
+Open the printed `http://127.0.0.1:4310` URL (keep `127.0.0.1` rather than switching to `localhost`). Sign in with the token in `human.token`, or set a login password when prompted (Tauri-launched services authorize password setup automatically; token login always remains available).
 
 State defaults to `${XDG_STATE_HOME:-$HOME/.local/state}/amos-governance`, holding `governance.sqlite`, `human.token`, and `agent.token` (`0600` owner-only—never paste tokens into chat or logs; one service instance per state directory). For custom ports, directories, or SSH tunnels, see [Local Governance](docs/local-governance.md).
+
+The browser console is the primary supported path. To use a native window instead, build the optional desktop shell (requires the Rust toolchain):
+
+```bash
+npm run tauri:dev    # development
+npm run tauri:build  # production bundles
+```
+
+Desktop bundles are unsigned preview builds and should not be redistributed until signing and notarization are configured. See [src-tauri/README.md](src-tauri/README.md).
+
+### 2. Connect your harness
+
+1. Open **Harness Detection** (`#/harnesses`) in the control panel.
+2. Find **Pi** (also compatible with Oh My Pi) or **OpenCode** and click **Connect the Amos plugin**.
+3. Review the preview: the dialog shows the exact file and content before writing, and existing conflicting files are never overwritten.
+4. Reload your harness. The plugin starts in observe-only `log-only` mode; one install covers every project.
+5. To turn on enforcement, publish a project and switch it to `managed` mode. The console shows each client's live sync status (`loaded` / `stale` / `never`).
+
+After pulling new code or moving the checkout, run `npm ci && npm run build` and reopen the same dialog to update the plugin entry in place.
+
+Guides: [Harness Discovery](docs/harness-discovery-usage.md) · [Configuration & Managed Startup](docs/configuration-one-shot.md) · [Pi Adapter Guide](docs/pi-adapter.md) · [Workflow Gate](docs/workflow-gate.md).
 
 ---
 
@@ -96,23 +99,21 @@ Details & API contracts: [Local Governance](docs/local-governance.md) · [Consol
 
 ---
 
-## Connect an agent client (Pi / OpenCode)
+## Verify the checkout
 
-1. **One-click plugin install**: open **Harness Detection** (`#/harnesses`) in the console and click **Install Amos Plugin** for **Pi** (also compatible with Oh My Pi) or **OpenCode**. You'll see a full preview before anything is written, and existing conflicting files won't be overwritten. Plugins default to observe-only mode.
-2. **Turn on project gating**: publish your project and switch it to `managed` mode to enforce rules and inject guidance before tools run. The console tracks live client sync status (`loaded` / `stale` / `never`).
-
-Guides: [Harness Discovery](docs/harness-discovery-usage.md) · [Configuration & Managed Startup](docs/configuration-one-shot.md) · [Pi Adapter Guide](docs/pi-adapter.md) · [Workflow Gate](docs/workflow-gate.md).
-
----
-
-## Optional desktop app
+Run the same checks as CI from the repository root:
 
 ```bash
-npm run tauri:dev    # development; requires Rust toolchain
-npm run tauri:build  # production bundles
+npm ci
+npm run typecheck
+npm test
 ```
 
-The browser console is the primary supported path. Desktop bundles are currently development builds without signing/notarization and should not be redistributed. See [src-tauri/README.md](src-tauri/README.md).
+Optional browser acceptance test:
+
+```bash
+npm run e2e:smoke   # requires a local Chromium executable
+```
 
 ---
 
