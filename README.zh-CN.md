@@ -24,7 +24,7 @@
 | **千行 `AGENTS.md`** | 靠模型自觉，Debug“上头”时照样越界 | 无前置拦截，出事后才发现 | 每轮全量挤占上下文，冲淡当前任务 | 散落各仓库的手写 Markdown |
 | **手动 Approve 弹窗** | 靠人眼逐条核对参数 | 连点几十次后审批疲劳，沦为盲按回车 | 低 | 每次会话临时点击，难追溯 |
 | **Codex `Approve for me`** | 沙箱内放行，越界时模型审查 | 模型代审越界请求 | 低 | 仅限 Codex 生态 |
-| **Project Amos** | **规则先于模型执行**：`deny` 直接拦，任何模型都无权覆盖 | **需确认操作由独立审查器对照你当前需求单次放行**，改需求即作废，告别反复弹窗 | **只按当前文件与任务注入相关规范**，不把整套规则硬塞进每轮对话 | 一套本地控制台同时管 **Pi 与 OpenCode**，支持审批发布、回滚与审计 |
+| **Project Amos** | **管理模式下先裁决已接入工具调用**：`deny` 直接拦，审查器无权覆盖 | **满足前置条件的需确认操作由独立配置的审查器对照当前需求逐次审查**，改需求即作废 | **只按当前文件与任务注入相关规范**，不把整套规则硬塞进每轮对话 | 一套本地控制台同时管 **Pi 与 OpenCode**，支持审批发布、回滚与审计 |
 
 ---
 
@@ -33,75 +33,113 @@
 Amos 是一个本地运行的 AI Coding Agent 治理与运行期门禁工具，把“人定规则”和“Agent 执行”拆开：
 
 - **集中管规则**：在本地控制台统一维护全局与单仓规则；修改可先模拟测试，再经人类审批发布。
-- **执行前拦截与代审**：启用受管模式后，工具调用在执行前先过规则——`deny` 直接阻断，`confirm` 对照你当前需求单次审查放行，`allow` 记账执行。
+- **执行前拦截与代审**：启用受管模式后，已接入并归一化的工具调用在执行前先过规则——`deny` 直接阻断，符合前置条件的 `confirm` 对照当前需求逐次审查，获准的动作记录执行结果。
 - **按需提示不废话**：开发规范只按当前任务与路径片段注入上下文，既省 Token，也不影响硬规则判断。
 - **每次决策可追溯**：写入脱敏审计日志并回传客户端运行状态，不支持的工具和黑盒命令会显式记下盲区。
 
-> **当前阶段与安全边界**：目前为 **Harness 层 MVP**。默认客户端处于只记录、不阻断的观察模式（`log-only`）；在项目中显式开启 `managed` 后才启用执行前拦截。该能力运行在客户端插件层（未提供 OS 沙箱，也未覆盖所有外部副作用）。详见[安全模型](docs/security-model.md)与[运行期状态](docs/go-no-go.md)。
+> **当前阶段与安全边界**：目前为 **Harness 层 MVP**。默认客户端处于只记录、不阻断的观察模式（`log-only`）；在项目中显式开启 `managed` 或继承已显式启用的全局管理模式后才启用执行前拦截。该能力运行在客户端插件层（未提供 OS 沙箱、独立 OS 身份隔离或完整拦截，审计不可视为防篡改记录）。真实模型审查联调仍待验收。详见[安全模型](docs/security-model.md)与[运行期状态](docs/go-no-go.md)。
 
 ---
 
-## 安装与验证
+## 快速上手
 
-需要 Node.js 26 与 npm（如打包桌面端另需 Rust 工具链）：
+预览阶段推荐从源码启动本地 Web 控制台。目前尚未发布可直接安装的 npm 包。
+
+### 1. 准备环境
+
+- Git、**Node.js 26 或更高版本**、npm。以下命令适用于 macOS / Linux 的 POSIX Shell；Harness 探测需要 `sh`。Windows 桌面包已有构建，但完整安装接入流程尚未验证。
+- 自行安装并完成 **Pi** 或 **OpenCode** 的模型认证，先确认助手能正常运行。Oh My Pi 可通过项目级方式复用 Pi 适配器，详见[探测指南](docs/harness-discovery-usage.md)。
+- 只有可选 Tauri 桌面构建需要 Rust。Codex、Claude Code、DeepSeek Harness 目前仅支持探测安装状态，尚未接入 Amos 治理。
+
+将源码克隆到一个长期保留的本机目录（插件会引用其中的编译产物）：
+
+```bash
+git clone https://github.com/g2nnyS/project-amos.git
+cd project-amos
+# 预览标签发布前可切换至候选分支：
+# git switch dev
+node --version
+npm ci
+npm run console
+```
+
+在预览标签尚未发布时，执行 `npm ci` 前取消 `git switch dev` 这一行的注释，体验候选版本；预览发布后则检出对应发布标签。启动后保持终端运行。
+
+### 2. 打开控制台并登录
+
+打开服务在终端打印的地址，默认是 `http://127.0.0.1:4310`。不要换成 `localhost`，也不要把服务暴露到公网。
+
+默认状态目录为 `${XDG_STATE_HOME:-$HOME/.local/state}/amos-governance`。在本机打开其中的 `human.token`，复制到控制台的「使用人类令牌」登录表单，或使用它授权设置 12–1024 字符的登录密码。设密后仍可用该令牌恢复登录。另一个 `agent.token` 仅用于 Agent API，不能作为人类登录或审批凭据。令牌不得进入模型提示词、URL、聊天或 Git；Agent 凭据仅用于获准的本地 API 调用。
+
+首次启动会自动创建状态目录与凭据，无需另装数据库。登录后默认进入内置全局规则项目。若端口被占用，可停止原有服务，或使用 `npm run console:serve -- --port 4311` 更换端口。同一状态目录不能同时运行两个服务。自定义数据目录与私有 SSH 隧道见[本地治理控制台](docs/local-governance.md)。
+
+### 3. 接入 Pi 或 OpenCode
+
+在控制台进入「**Harness 检测**」（`#/harnesses`），必要时刷新，找到已安装的客户端并点击「接入 Amos 插件」。确认界面列出的写入内容和位置：
+
+| 客户端 | 会修改的配置 |
+| --- | --- |
+| Pi | 用户级扩展 `~/.pi/agent/extensions/amos.js`，指向已编译的 Amos 适配器 |
+| OpenCode | 在 `$XDG_CONFIG_HOME/opencode/opencode.jsonc`（默认 `~/.config/opencode/opencode.jsonc`）中追加 Amos 插件项 |
+
+这一步是用户级安装，对所有项目有效。已有配置先做好备份。Amos 不会覆盖冲突文件，也不会删除其他插件项。接入后重启助手，并保留源码构建目录。如果探测不到客户端，确认其命令在控制台服务进程的 `PATH` 内，且 `sh` 可用。
+
+「已接入」仅表示检测到插件文件，不代表规则正在拦截。全新安装默认是 `log-only`（仅记录）。初次体验只用单独的测试项目，不要开启全局管理模式。
+
+### 4. 创建测试项目并发布第一份规则
+
+请在独立、可丢弃的目录体验，避免使用生产项目或真实凭据。另开终端：
+
+```bash
+demo="$(mktemp -d)"
+printf 'Amos preview sandbox\n' > "$demo/README.md"
+printf 'Synthetic fixture; not a real secret\n' > "$demo/preview.key"
+cd "$demo"
+pwd -P
+```
+
+1. 在控制台点击「新建项目」，命名并填写 `pwd -P` 打印的已存在绝对路径。
+2. 进入「编辑草稿」（`#/editor`）。新安装且尚未发布全局基线时，选择「内置示例」。先阅读其中的规则，不要将示例当作完整安全防护。已有全局基线的用户可从「当前规则」开始，仅添加该工作区所需的补充规则，不要重复定义继承的规则 ID。
+3. 点击「检查草稿」，再进入「模拟草稿」。使用内置示例且已选用对应规则时，试跑 `fs / file_read / <workspace>/README.md`、`fs / file_read / <workspace>/preview.key` 和 `fs / file_write / <workspace>/README.md`（把 `<workspace>` 替换成测试目录绝对路径），预期分别为 `log`、`deny` 与 `confirm`。模拟不执行工具，也不授予权限。
+4. 点击「提交审批」，在「申请」中审阅修改差异，再由人类点击「批准并发布」。控制台会创建新版本并写入项目配置。
+5. 保持项目处于「仅记录」模式。在测试目录重新启动已完成模型配置的助手（`pi` 或 `opencode`），要求它使用原生文件读取工具读取上面两个合成文件，不通过 Shell。回到「项目概况」（`#/boundary`）查看最近加载回执；如已配置观察日志，也可在「调用记录」查看（参见[本地治理控制台](docs/local-governance.md)的 `--audit-log`）。此时 `deny` 只是观察裁决，工具仍可能实际执行。
+
+已注册的工作区中会生成 `.pi/activation.json` 与 `.pi/amos.managed.json`，客户端则回传 `.pi/runtime.pi.json` 或 `.pi/runtime.opencode.json`。`loaded` 且模式、版本匹配才代表已加载当前配置；`stale`、`never`、`invalid` 或 `loaded-unverified` 都不能当成已强制生效。重新加载助手并核对实际模式和版本。新发布规则在重新加载后生效，不会追溯改变运行中的会话。
+
+### 5. 体验受管模式（实验功能，可选）
+
+仍在上面的合成测试项目内，从首页或项目配置将**该项目**切换为 `managed`（管理模式），重新启动助手，核对加载回执显示管理模式已生效。不要一开始改全局管理模式：没有本地覆盖的项目可能继承它。
+
+再次通过原生文件读取工具读取两份文件：普通 README 应可读取，合成 `preview.key` 应被对应规则阻断。内置示例中对 README 的写入命中 `confirm`，不会直接放行。请核对实际工具结果和审计记录，不要以模型自己说「我没有执行」作为证据。
+
+如要体验 `confirm` 自动审查，请在「设置」（`#/settings`）中配置全局「审查服务（Jev）」并测试连接，同时配置所需审查策略与有效校准证据。将任务文本发给审查服务前必须显式授权其外发。没有有效审查器、授权或校准时，`confirm` 保持阻断；Jev 不能覆盖 `deny` 或扩大权限。具体前置条件见[受管启动指南](docs/configuration-one-shot.md)和[Jev 接入](docs/jev-integration.md)。真实探针必须实际通过，跳过不能算验收成功。在自己环境验证之前，请仅在可丢弃的项目启用管理模式。
+
+## 日常使用
+
+- **全局与项目规则**：在全局项目发布共享基线，各工作区在首次本地发布之前即继承已启用的全局限制，可添加更严格的补充规则，不能放宽全局限制。运行模式与规则独立，可继承或单独选择仅记录、管理、停用。
+- **修改规则**：从当前规则编辑草稿，校验、模拟、提交审批、人工发布。规则版本发布不等于批准某一次工具调用，已提交的提案不能直接改写。
+- **回滚版本**：在「版本」中选择历史版本，生成回滚提案，由人类批准生成新版本，重新加载助手后生效。不要直接编辑生成的配置文件或重置数据库。
+- **核对实际行为**：检查客户端加载回执、规则模拟、治理变更记录和已配置的观察日志。未知工具或不透明动作是覆盖缺口，不代表已获得完整拦截能力。
+- **让 Agent 帮你编写规则**：加载 [amos-skill](https://github.com/g2nnyS/amos-skill) 到客户端 skills 目录，或让助手直接阅读它的 `SKILL.md`。它可以读取 Schema、起草 YAML、验证格式、模拟命中与不命中的动作，并在获准后使用独立 Agent 凭据提交提案。完整策略文档先经控制台/API 导入再提交，保留注入配置。最终审批和发布始终由人类在控制台完成。
+
+## 暂停、更新与卸载
+
+- **暂停拦截**：把项目改为仅记录或停用（必要时设置项目覆盖）；如需暂停全部项目，也要检查全局默认设置。重启受影响的每个助手并核对实际模式。单独关闭控制台并不会卸载插件或撤回已发布配置。
+- **更新源码**：停止相关助手会话与控制台，先备份完整私有状态目录，再检出目标的新版本，重新执行 `npm ci` 和 `npm run console`。确认配置兼容并核对客户端加载回执，再开启管理模式。
+- **卸载插件**：停止相关助手，仅移除 Pi 的 Amos 用户级扩展 `~/.pi/agent/extensions/amos.js`，或备份并仅移除 OpenCode 配置里的 Amos 插件项。如果手工安装过项目级 Amos 扩展，也需移除它。保留其他插件、凭据、配置，以及用于恢复的状态目录、审计与项目投影；插件卸载后这些文件本身不会拦截工具调用。确认没有插件引用后再删除源码目录。当前预览版没有自动卸载器。
+- **备份恢复**：停止服务后完整备份状态目录，不要只复制正在使用的 SQLite 主数据库。保持私有目录和凭据文件权限（POSIX 下为 `0700`/`0600`）。不要通过删除数据库或令牌处理启动错误。详见[备份与恢复](docs/local-governance.md#备份与恢复)。
+
+## 开发验证
 
 ```bash
 npm ci
 npm run typecheck
 npm test
+npm run check:gate
+npm run check:instructions
 ```
 
-可选的真实浏览器验收：
-
-```bash
-npm run e2e:smoke   # 需本机 Chromium
-```
-
----
-
-## 启动治理控制台
-
-```bash
-npm run console        # 构建并启动控制台
-npm run console:serve  # 直接启动已有构建
-npm run service        # 仅构建并启动后台 API
-```
-
-启动后按以下两步进入：
-
-- 打开终端输出的 `http://127.0.0.1:4310`（保持 `127.0.0.1` 地址，勿改用 `localhost`）。
-- 用状态目录里 `human.token` 中的人类令牌登录，也可按提示设置登录密码（Tauri 桌面端自启动会自动完成设密授权；设密后仍可随时用令牌登录）。
-
-状态目录默认位于 `${XDG_STATE_HOME:-$HOME/.local/state}/amos-governance`，包含 `governance.sqlite`、`human.token` 与 `agent.token`（权限 `0600`，切勿贴入聊天或日志；同一目录同时只允许一个服务实例）。自定义端口、数据目录或远程 SSH 隧道见[本地治理控制台](docs/local-governance.md)。
-
----
-
-## 编写与发布规则
-
-1. **选定范围**：在内置 Global Project 中维护所有仓库共用的规则；单个仓库需要补充策略时，再创建对应工作区项目。
-2. **编辑或导入规则**：在控制台表单添加条件（拒绝 / 需确认 / 仅记录 / 仅建议），或直接导入 YAML 策略文件。
-3. **发布前模拟**：用内置预设样例对草稿或已发布版本试跑一次，直接看规则命中和裁决结果（不真执行工具）。
-4. **审批并发布**：提交提案、核对差异后点批准并发布，配置会同步写出到项目工作区生效。
-5. **版本与回滚**：随时查看历史、导出 YAML/JSON、发起回滚提案，或在控制台翻看脱敏审计与观察日志。
-
-### 用 `amos-skill` 让编码助手帮写规则
-
-不想手写 YAML 时，可让你的编码助手加载 [`amos-skill`](https://github.com/g2nnyS/amos-skill)（放到客户端 skills 目录或直接让助手阅读其 `SKILL.md`）：
-
-1. 助手会自动读取当前规则 Schema 与既有策略，为你生成完整的 YAML 规则草案。
-2. 助手会帮你完成格式校验，并用正反例动作模拟验证规则是否误伤或漏拦。
-3. 经你同意后，助手可用独立令牌代提提案；**最终的审批与发布仍完全由你在控制台确认。**
-
-详细接口与指南见[本地治理控制台](docs/local-governance.md) · [前端说明](web/README.md) · [`amos-skill`](https://github.com/g2nnyS/amos-skill)。
-
----
-
-## 接入 Agent 客户端（Pi / OpenCode）
-
-1. **一键安装插件**：在控制台打开 **Harness 检测**（`#/harnesses`），对检测到的 **Pi**（Oh My Pi 同样兼容）或 **OpenCode** 点击 **接入 Amos 插件**。界面会先预览修改路径与内容，冲突文件不会静默覆盖。装好后默认仅做观察记录，不影响现有习惯。
-2. **开启项目拦截**：在具体项目中发布规则，按需切换为 `managed` 模式后，工具执行前会正式启用拦截与规范注入，控制台也会显示各客户端当前规则是否已同步生效（`loaded` / `stale` / `never`）。
-
-详细配置与说明见 [Harness 探测指南](docs/harness-discovery-usage.md) · [配置与受管启动](docs/configuration-one-shot.md) · [Pi 适配器说明](docs/pi-adapter.md) · [工作流硬门](docs/workflow-gate.md)。
+可选的真实浏览器验收：`npm run e2e:smoke`（需要本机 Chromium）。详见 [CI](https://github.com/g2nnyS/project-amos/actions)、[运行期状态](docs/go-no-go.md)和[真实探针前置条件](docs/configuration-one-shot.md#5-真实探针)。构建和模拟模型测试通过不代表真实模型审查质量或 OS 隔离已经验证。
 
 ---
 
@@ -112,13 +150,13 @@ npm run tauri:dev    # 开发模式（需 Rust 工具链）
 npm run tauri:build  # 生产构建
 ```
 
-浏览器控制台是目前的主力支持路径。macOS 产物在尚未配置签名与公证前仅限本地开发测试，请勿直接分发。详见 [src-tauri/README.md](src-tauri/README.md)。
+浏览器控制台是目前的主力支持路径。桌面产物目前仅用于开发验证；签名、公证与安装验收完成前请勿直接分发。详见 [src-tauri/README.md](src-tauri/README.md)。
 
 ---
 
 ## 集成到你自己的 Harness
 
-Amos 的定位是 **Runtime Authorization & Governance Layer**（运行期授权与治理层），交付形态分三层：零改代码的宿主适配器（上面的 Pi / OpenCode）、面向自研运行时的 **Core SDK**、以及可选的控制面。详见[交付分层与 Core SDK 边界](docs/delivery-layers.md)。
+Amos 的定位是 **Runtime Authorization & Governance Layer**（运行期授权与治理层），交付形态分三层：零改代码的宿主适配器（上面的 Pi / OpenCode）、面向自研运行时的 **Core SDK**（源码级边界，尚未独立发布为包）、以及可选的控制面。详见[交付分层与 Core SDK 边界](docs/delivery-layers.md)。
 
 若你想把 Amos 的门禁裁决、Jev 审查与按需规范注入接入自研 Agent Harness，可参照内置 Pi / OpenCode 适配器的五步契约：
 
